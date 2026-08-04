@@ -1,0 +1,21 @@
+data/
+output/
+.venv/
+.uv-cache/
+.jupyter-config/
+.matplotlib-cache/
+.ipynb_checkpoints/
+
+__pycache__/
+*.py[cod]
+
+.DS_Store
+
+.env
+.env.*
+!.env.example
+
+# Local opencode run logs/reports
+output/opencode_*
+
+API-GWDG.md
