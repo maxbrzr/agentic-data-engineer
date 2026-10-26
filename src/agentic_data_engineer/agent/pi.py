@@ -365,6 +365,21 @@ class PiHarness:
     def _terminate_process_group(process: subprocess.Popen) -> None:
         if process.poll() is not None:
             return
+
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            return
+
         try:
             os.killpg(process.pid, signal.SIGTERM)
             process.wait(timeout=5)
