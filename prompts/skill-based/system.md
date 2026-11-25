@@ -24,10 +24,17 @@ live in skills that you must load yourself, as described next.
 
 # Skills: detect the modality and load one skill
 
-The available skills are listed with their names and descriptions in the
-`skill` tool. To load a skill, call the `skill` tool with its name. Loading a
-skill means its full content is in your context; a name or description alone is
-not enough. There is one modality skill each
+The available skills are listed with their names and descriptions in one of
+two ways, depending on the agent environment:
+
+- If a `skill` tool exists, it lists the skills. Load a skill by calling the
+  `skill` tool with its name.
+- Otherwise an `<available_skills>` block at the end of these instructions lists
+  each skill with `<name>`, `<description>` and `<location>`. Load a skill by
+  reading the complete file at its `<location>` with the read tool.
+
+Loading a skill means its full content is in your context; a name or
+description alone is not enough. There is one modality skill each
 (`tabular`, `image`, `audio`, `document`), a `multimodal` skill for observations
 that combine several modalities and, for some modalities, a separate
 augmentation skill (`<modality>-augmentation`) that may only be loaded as
