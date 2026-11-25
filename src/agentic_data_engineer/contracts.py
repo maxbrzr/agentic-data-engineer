@@ -3,6 +3,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+OUTPUT_FORMATS = ("csv", "parquet")
+
+def split_file_names(output_format: str) -> tuple[str, str]:
+    """Return the train/test manifest file names for an output format."""
+    if output_format not in OUTPUT_FORMATS:
+        raise ValueError(
+            f"Unsupported output format {output_format!r}; choose one of {OUTPUT_FORMATS}."
+        )
+    return f"train.{output_format}", f"test.{output_format}"
+
 
 @dataclass(frozen=True, slots=True)
 class DatasetSpec:
@@ -42,6 +52,12 @@ class AgentRequest:
     system_prompt: str
     task_prompt: str
     data_augmentation: bool = False
+    output_format: str = "csv"
+
+    @property
+    def required_outputs(self) -> tuple[str, ...]:
+        """Artifacts that must exist before the host accepts the run."""
+        return ("parser.py", *split_file_names(self.output_format))
 
 
 @dataclass(frozen=True, slots=True)

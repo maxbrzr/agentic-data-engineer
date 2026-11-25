@@ -28,7 +28,7 @@ or temporary scripts/helper modules under `output_dir`. Delete these temporary
 files before completing. Use local files and installed libraries only.
 
 Loading this skill requires actual additional training observations in
-`train.csv`. Implement only chosen methods using installed libraries; no model
+the train manifest. Implement only chosen methods using installed libraries; no model
 training is required.
 
 Support image-level single-label or multi-label classification. All retained

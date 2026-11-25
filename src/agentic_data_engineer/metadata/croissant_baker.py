@@ -8,6 +8,7 @@ from urllib.parse import unquote, urlparse
 from croissant_baker.metadata_generator import MetadataGenerator
 
 from ..contracts import (
+    split_file_names,
     MetadataGenerationResult,
     RetrievedDataset,
 )
@@ -184,6 +185,23 @@ def _require_source_metadata(metadata: dict[str, Any]) -> None:
         )
 
 
+# croissant-baker writes the IANA type, but mlcroissant only reads Parquet
+# declared with its own constant, so bind the files with the type it accepts.
+_BAKER_PARQUET_TYPE = "application/vnd.apache.parquet"
+_MLCROISSANT_PARQUET_TYPE = "application/x-parquet"
+
+
+def _normalize_parquet_encoding(path: Path) -> None:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    changed = False
+    for item in document.get("distribution", []):
+        if item.get("encodingFormat") == _BAKER_PARQUET_TYPE:
+            item["encodingFormat"] = _MLCROISSANT_PARQUET_TYPE
+            changed = True
+    if changed:
+        path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+
 class CroissantBakerMetadataGenerator:
     """Generate deterministic Croissant metadata after agent processing."""
 
@@ -193,8 +211,10 @@ class CroissantBakerMetadataGenerator:
         artifact_version: str = "1.0.0",
         generator_factory: BakerFactory = MetadataGenerator,
         validator: CroissantValidator = test_croissant_all,
+        output_format: str = "csv",
     ) -> None:
         self.artifact_version = artifact_version
+        self.split_files = split_file_names(output_format)
         self._generator_factory = generator_factory
         self._validator = validator
 
@@ -212,7 +232,7 @@ class CroissantBakerMetadataGenerator:
         output_dir: Path,
     ) -> MetadataGenerationResult:
         output_dir = Path(output_dir).expanduser().resolve()
-        required_files = [output_dir / "train.csv", output_dir / "test.csv"]
+        required_files = [output_dir / name for name in self.split_files]
         missing = [path.name for path in required_files if not path.is_file()]
         if missing:
             raise ValueError(
@@ -225,7 +245,7 @@ class CroissantBakerMetadataGenerator:
 
         generator = self._generator_factory(
             dataset_path=str(output_dir),
-            includes=["train.csv", "test.csv"],
+            includes=list(self.split_files),
             name=metadata["name"],
             description=metadata["description"],
             url=metadata["url"],
@@ -242,6 +262,7 @@ class CroissantBakerMetadataGenerator:
         temporary_path = output_dir / ".croissant.json.tmp"
         try:
             generator.save_metadata(str(temporary_path), validate=True)
+            _normalize_parquet_encoding(temporary_path)
             self._validator(temporary_path)
             temporary_path.replace(final_path)
         finally:

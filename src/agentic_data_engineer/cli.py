@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .config import PipelineConfig
-from .contracts import ModelConfig
+from .contracts import OUTPUT_FORMATS, ModelConfig
 from .metadata import CroissantBakerMetadataGenerator
 from .pipeline import DataEngineeringPipeline
 from .retrieval import EXAMPLE_DATASETS, DcatApHubRetriever, list_examples
@@ -138,6 +138,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable the selected prompt's augmentation subprompt (default: disabled).",
     )
     parser.add_argument(
+        "--output-format",
+        choices=OUTPUT_FORMATS,
+        default="csv",
+        help="Format of the train/test manifests written by the agent (default: csv).",
+    )
+    parser.add_argument(
         "--test",
         action="store_true",
         help="Print the composed system prompt before running the pipeline normally.",
@@ -237,6 +243,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         model=ModelConfig(provider_id=provider_id, model_id=model_id),
         force_download=args.force_download,
         data_augmentation=args.data_augmentation,
+        output_format=args.output_format,
     )
     try:
         system_prompt = config.load_system_prompt()
@@ -262,7 +269,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             pi_stall_timeout_seconds=args.pi_stall_timeout,
             sandbox_manager=sandbox_manager,
         ),
-        metadata_generator=CroissantBakerMetadataGenerator(),
+        metadata_generator=CroissantBakerMetadataGenerator(
+            output_format=args.output_format
+        ),
         config=config,
     )
 

@@ -1,9 +1,11 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from .contracts import ModelConfig
+from .contracts import ModelConfig, split_file_names
 
 _AUGMENTATION_PLACEHOLDER = "{{DATA_AUGMENTATION}}"
+_OUTPUT_FORMAT_PLACEHOLDER = "{{OUTPUT_FORMAT}}"
+_OUTPUT_FORMAT_RULES_PLACEHOLDER = "{{OUTPUT_FORMAT_RULES}}"
 _AUGMENTATION_DISABLED = (
     "Data augmentation is disabled. Do not generate augmented observations or "
     "apply augmentation transformations. Follow the original parsing, "
@@ -36,8 +38,10 @@ class PipelineConfig:
     model: ModelConfig
     force_download: bool = False
     data_augmentation: bool = False
+    output_format: str = "csv"
 
     def __post_init__(self) -> None:
+        split_file_names(self.output_format)  # rejects unknown formats
         object.__setattr__(self, "workspace_root", self.workspace_root.expanduser().resolve())
         object.__setattr__(self, "prompt_path", self.prompt_path.expanduser().resolve())
 
@@ -67,9 +71,21 @@ class PipelineConfig:
             augmentation = _AUGMENTATION_ENABLED + subprompt
 
         if _AUGMENTATION_PLACEHOLDER in prompt:
-            return prompt.replace(_AUGMENTATION_PLACEHOLDER, augmentation)
-        # Custom prompts without the template marker also receive an explicit policy.
-        return prompt.rstrip() + "\n\n# Data augmentation\n\n" + augmentation + "\n"
+            prompt = prompt.replace(_AUGMENTATION_PLACEHOLDER, augmentation)
+        else:
+            # Custom prompts without the template marker also receive an explicit policy.
+            prompt = prompt.rstrip() + "\n\n# Data augmentation\n\n" + augmentation + "\n"
+        return self._apply_output_format(prompt)
+
+    def _apply_output_format(self, prompt: str) -> str:
+        """Insert the manifest format; prompts without the markers stay unchanged."""
+        if _OUTPUT_FORMAT_RULES_PLACEHOLDER in prompt:
+            path = self.prompt_path.parent / "output-format" / f"{self.output_format}.md"
+            if not path.is_file():
+                raise FileNotFoundError(f"Output-format rules do not exist: {path}")
+            rules = path.read_text(encoding="utf-8").strip()
+            prompt = prompt.replace(_OUTPUT_FORMAT_RULES_PLACEHOLDER, rules)
+        return prompt.replace(_OUTPUT_FORMAT_PLACEHOLDER, self.output_format)
 
     def load_example_guidance(self, example_key: str) -> str:
         """Load optional task guidance without replacing the system prompt."""

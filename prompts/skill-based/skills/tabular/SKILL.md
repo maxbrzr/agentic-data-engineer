@@ -13,7 +13,7 @@ modalities may be inventoried or referenced but never interpreted as inputs.
 
 ## Outputs
 
-`parser.py`, `train.csv`, `test.csv`, `report.md`. Raw files are copied only if
+`parser.py`, the train and test manifests, `report.md`. Raw files are copied only if
 rows reference files needed to use the observations (see Export).
 
 ## File references
@@ -165,7 +165,7 @@ finite.
 
 ## Export
 
-Export `output_dir/train.csv` and `output_dir/test.csv`. If rows reference raw
+Export the train and test manifests to `output_dir`. If rows reference raw
 files needed to use the observations, copy them unchanged under `train/` or
 `test/` and rewrite references relative to `output_dir`. Do not copy unrelated
 sources or duplicate whole source tables into both splits.

@@ -28,7 +28,7 @@ or temporary scripts/helper modules under `output_dir`. Delete these temporary
 files before completing. Use local files and installed libraries only.
 
 Loading this skill requires actual additional training observations in
-`train.csv`. Keep original train/test membership fixed and retain all originals.
+the train manifest. Keep original train/test membership fixed and retain all originals.
 Use waveform methods on audio or feature methods on existing Mel/log-Mel matrices;
 never compute new spectrograms from audio. No model training is required.
 

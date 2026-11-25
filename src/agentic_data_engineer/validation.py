@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 from pandas.api.types import is_bool_dtype, is_integer_dtype, is_numeric_dtype
 
+from .contracts import OUTPUT_FORMATS
+
 NUMERIC_CROISSANT_TYPES = {
     "sc:Float",
     "sc:Integer",
@@ -202,7 +204,11 @@ def test_target_column(
         raise ValueError(
             f"Target column {target_col!r} contains blank labels in {dataframe_name}."
         )
-    if require_non_constant and target.nunique(dropna=False) < 2:
+    # Native list cells (Parquet) are compared as tuples, since lists are unhashable.
+    comparable = target.map(
+        lambda value: tuple(value) if isinstance(value, (list, np.ndarray)) else value
+    )
+    if require_non_constant and comparable.nunique(dropna=False) < 2:
         raise ValueError(
             f"Target column {target_col!r} is constant in {dataframe_name}."
         )
@@ -256,12 +262,35 @@ def test_datetimeindex_consistency(
         )
 
 
+def _cell_list(value: object, split_name: str, row_index: object, column: str) -> list:
+    """Return a list cell: a Python list literal (CSV) or a native list (Parquet)."""
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return list(value)
+    if not isinstance(value, str):
+        raise ValueError(
+            f"{split_name} row {row_index} must encode {column!r} as "
+            "a Python list literal or a native list."
+        )
+    try:
+        items = ast.literal_eval(value)
+    except (SyntaxError, ValueError) as exc:
+        raise ValueError(
+            f"{split_name} row {row_index} contains an invalid list "
+            f"literal in {column!r}: {value!r}."
+        ) from exc
+    if not isinstance(items, list):
+        raise ValueError(
+            f"{split_name} row {row_index} must contain a list in {column!r}."
+        )
+    return items
+
+
 def _test_inline_list_columns(
     train_df: pd.DataFrame,
     test_df: pd.DataFrame,
     list_columns: Sequence[str] | None,
 ) -> None:
-    """Require each selected cell to contain a safely readable Python list literal."""
+    """Require each selected cell to contain a list (literal in CSV, native in Parquet)."""
     columns = list(list_columns or ())
     if not columns:
         return
@@ -270,23 +299,7 @@ def _test_inline_list_columns(
         _require_columns(split_df, columns, dataframe_name=split_name)
         for column in columns:
             for row_index, value in split_df[column].items():
-                if not isinstance(value, str):
-                    raise ValueError(
-                        f"{split_name} row {row_index} must encode {column!r} as "
-                        "a Python list literal."
-                    )
-                try:
-                    items = ast.literal_eval(value)
-                except (SyntaxError, ValueError) as exc:
-                    raise ValueError(
-                        f"{split_name} row {row_index} contains an invalid list "
-                        f"literal in {column!r}: {value!r}."
-                    ) from exc
-                if not isinstance(items, list):
-                    raise ValueError(
-                        f"{split_name} row {row_index} must contain a list in "
-                        f"{column!r}."
-                    )
+                _cell_list(value, split_name, row_index, column)
 
 
 # Split and leakage validation
@@ -542,20 +555,12 @@ def test_image_manifests(
             observed: set[str | int] = set()
             element_type: type | None = None
             for row_index, value in series.items():
-                if not isinstance(value, str):
-                    raise ValueError(
-                        f"{split_name} row {row_index} must encode {target_col!r} "
-                        "as a Python list literal."
-                    )
-                try:
-                    labels = ast.literal_eval(value)
-                except (SyntaxError, ValueError) as exc:
-                    raise ValueError(
-                        f"{split_name} row {row_index} contains an invalid list "
-                        f"literal in "
-                        f"{target_col!r}: {value!r}."
-                    ) from exc
-                if not isinstance(labels, list) or not labels:
+                labels = _cell_list(value, split_name, row_index, target_col)
+                labels = [
+                    label.item() if isinstance(label, np.generic) else label
+                    for label in labels
+                ]
+                if not labels:
                     raise ValueError(
                         f"{split_name} row {row_index} must contain a non-empty "
                         f"label list in {target_col!r}."
@@ -754,8 +759,8 @@ def test_image_validation(
 ) -> None:
     """Run generic gatekeeper checks for exported image train/test splits."""
     root = Path(output_dir)
-    train_path = root / "train.csv"
-    test_path = root / "test.csv"
+    train_path = _split_manifest_path(root, "train")
+    test_path = _split_manifest_path(root, "test")
     for path in (train_path, test_path):
         if not path.is_file():
             raise ValueError(f"Required image manifest is missing: {path}.")
@@ -767,8 +772,8 @@ def test_image_validation(
         if not any(path.is_file() for path in image_dir.rglob("*")):
             raise ValueError(f"Required image directory is empty: {image_dir}.")
 
-    train_df = pd.read_csv(train_path)
-    test_df = pd.read_csv(test_path)
+    train_df = _read_manifest(train_path)
+    test_df = _read_manifest(test_path)
     test_image_manifests(
         train_df,
         test_df,
@@ -1032,8 +1037,8 @@ def test_audio_validation(
 ) -> None:
     """Run generic gatekeeper checks for exported audio train/test splits."""
     root = Path(output_dir)
-    train_path = root / "train.csv"
-    test_path = root / "test.csv"
+    train_path = _split_manifest_path(root, "train")
+    test_path = _split_manifest_path(root, "test")
     for path in (train_path, test_path):
         if not path.is_file():
             raise ValueError(f"Required audio manifest is missing: {path}.")
@@ -1045,8 +1050,8 @@ def test_audio_validation(
         if not any(path.is_file() for path in audio_dir.rglob("*")):
             raise ValueError(f"Required audio directory is empty: {audio_dir}.")
 
-    train_df = pd.read_csv(train_path)
-    test_df = pd.read_csv(test_path)
+    train_df = _read_manifest(train_path)
+    test_df = _read_manifest(test_path)
     test_audio_manifests(
         train_df,
         test_df,
@@ -1349,8 +1354,32 @@ def _distribution_by_id(metadata: dict) -> dict[str, dict]:
     }
 
 
-def _split_csv_path(json_path: Path, split_name: str) -> Path:
-    return json_path.parent / f"{split_name}.csv"
+def _split_manifest_path(root: Path, split_name: str) -> Path:
+    """Return the split manifest in ``root`` (``train.csv`` or ``train.parquet``)."""
+    candidates = [root / f"{split_name}.{fmt}" for fmt in OUTPUT_FORMATS]
+    existing = [path for path in candidates if path.is_file()]
+    if len(existing) > 1:
+        raise ValueError(
+            f"Found several {split_name} manifests; keep exactly one: "
+            f"{[path.name for path in existing]}."
+        )
+    return existing[0] if existing else candidates[0]
+
+
+def _read_manifest(path: Path) -> pd.DataFrame:
+    if path.suffix == ".parquet":
+        return pd.read_parquet(path)
+    return pd.read_csv(path)
+
+
+def _manifest_columns(path: Path) -> list[str]:
+    if path.suffix == ".parquet":
+        if not path.exists():
+            raise ValueError(f"Parquet file is missing: {path}.")
+        import pyarrow.parquet as pq
+
+        return list(pq.read_schema(path).names)
+    return _csv_columns(path)
 
 
 def _csv_columns(csv_path: Path) -> list[str]:
@@ -1431,9 +1460,13 @@ def test_croissant_has_train_and_test(json_path: str | Path) -> None:
 def test_croissant_distribution_references_train_and_test(
     json_path: str | Path,
 ) -> None:
-    """Require train.csv and test.csv distribution entries."""
-    _path, metadata = _load_croissant(json_path)
-    missing = {"train.csv", "test.csv"} - _distribution_file_names(metadata)
+    """Require train and test manifest distribution entries."""
+    path, metadata = _load_croissant(json_path)
+    expected = {
+        _split_manifest_path(path.parent, split_name).name
+        for split_name in ("train", "test")
+    }
+    missing = expected - _distribution_file_names(metadata)
     if missing:
         raise ValueError(
             f"Croissant distributions are missing files: {sorted(missing)}."
@@ -1522,7 +1555,7 @@ def test_croissant_csv_columns_are_declared(json_path: str | Path) -> None:
         if record_set is None:
             raise ValueError(f"Croissant record set is missing: {split_name!r}.")
 
-        csv_columns = _csv_columns(_split_csv_path(path, split_name))
+        csv_columns = _manifest_columns(_split_manifest_path(path.parent, split_name))
         duplicate_columns = sorted(
             {column for column in csv_columns if csv_columns.count(column) > 1}
         )
@@ -1545,7 +1578,9 @@ def test_croissant_has_no_extra_fields(json_path: str | Path) -> None:
         if record_set is None:
             raise ValueError(f"Croissant record set is missing: {split_name!r}.")
 
-        csv_columns = set(_csv_columns(_split_csv_path(path, split_name)))
+        csv_columns = set(
+            _manifest_columns(_split_manifest_path(path.parent, split_name))
+        )
         extra = set(_field_map(record_set)) - csv_columns
         if extra:
             raise ValueError(
@@ -1562,7 +1597,7 @@ def test_croissant_field_sources(json_path: str | Path) -> None:
         record_set = _record_set_by_name(metadata, split_name)
         if record_set is None:
             raise ValueError(f"Croissant record set is missing: {split_name!r}.")
-        expected_file = f"{split_name}.csv"
+        expected_file = _split_manifest_path(path.parent, split_name).name
 
         for field_name, field in _field_map(record_set).items():
             source = field.get("source")
@@ -1628,7 +1663,13 @@ def test_croissant_numeric_columns_have_numeric_types(
         # A column is numeric only if it is numeric in every chunk; a leading
         # sample can miss later non-numeric values (e.g. mixed codes).
         numeric_columns: list[str] | None = None
-        for chunk in pd.read_csv(_split_csv_path(path, split_name), chunksize=100_000):
+        manifest_path = _split_manifest_path(path.parent, split_name)
+        chunks = (
+            [pd.read_parquet(manifest_path)]
+            if manifest_path.suffix == ".parquet"
+            else pd.read_csv(manifest_path, chunksize=100_000)
+        )
+        for chunk in chunks:
             chunk_numeric = set(chunk.select_dtypes(include=["number"]).columns)
             if numeric_columns is None:
                 numeric_columns = [c for c in chunk.columns if c in chunk_numeric]

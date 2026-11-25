@@ -29,8 +29,8 @@ This skill deliberately deviates from the skeleton in three points:
 output_dir/
 |-- parser.py
 |-- report.md
-|-- train.csv
-|-- test.csv
+|-- train manifest     # train.csv or train.parquet, as given in the system prompt
+|-- test manifest
 |-- train/documents/
 `-- test/documents/
 ```
@@ -77,7 +77,7 @@ using deterministic, collision-resistant names derived from source identity
 (without encoding targets or splits) and keeping the source suffix. `parse()`
 returns `document_file_name` relative to `dataset_dir`; at export the same column
 holds the output-relative path. Store task-required targets and annotations inline; create no other
-document/group IDs or split-specific annotation CSVs.
+document/group IDs or split-specific annotation tables.
 
 Keep tables minimal: add an authoritative field only if omitting it changes the
 task, removes required input or conditioning, makes an annotation ambiguous or
@@ -120,7 +120,7 @@ Load spans, regions, questions, summaries and pairs through small task-specific
 helpers. Structured annotations in this skill are lists of dictionaries (an
 explicit exception to the skeleton's cell convention). Partition documents before
 attaching complete annotation lists. Never use JSON strings or create
-`<split>_*.csv` annotation files.
+`<split>_*` annotation tables.
 
 ## Split specifics
 
@@ -142,7 +142,7 @@ documents; the host then rejects the augmented run, which is expected.
 Run these checks separately from `parser.py` with direct assertions and
 installed libraries. Validate that:
 
-1. `parser.py`, `train.csv`, `test.csv` and both document directories exist and
+1. `parser.py`, the train and test manifests and both document directories exist and
    are non-empty.
 2. Manifests have identical schemas and stable column order.
 3. `document_file_name` values are unique, portable, below `output_dir` and point
@@ -162,7 +162,7 @@ installed libraries. Validate that:
    conventions and source bounds.
 10. No protected document family, duplicate, revision, translation pair, template,
     author group, case or source leaks across splits when relevant.
-11. Two independent `parse()`/`split()` calls produce equivalent tables; CSV bytes
+11. Two independent `parse()`/`split()` calls produce equivalent tables; manifest bytes
     and destination document hashes are deterministic.
 
 In `report.md` additionally cover document formats and encodings, the

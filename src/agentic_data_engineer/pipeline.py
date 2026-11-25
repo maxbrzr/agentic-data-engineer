@@ -14,6 +14,7 @@ from .contracts import (
     DatasetMetadataGenerator,
     DatasetRetriever,
     PipelineRunResult,
+    split_file_names,
 )
 from .retrieval import get_example, list_examples
 
@@ -52,16 +53,19 @@ class DataEngineeringPipeline:
             output_dir=output_dir,
             system_prompt=system_prompt,
             data_augmentation=self.config.data_augmentation,
+            output_format=self.config.output_format,
             task_prompt=self._build_task_prompt(
                 retrieved.data_dir,
                 output_dir,
                 guidance=self.config.load_example_guidance(spec.key),
+                output_format=self.config.output_format,
             ),
         )
         agent_result = self.harness.run(request, self.config.model)
         self._require_agent_outputs(
             output_dir, agent_result.run_id,
             data_augmentation=self.config.data_augmentation,
+            required_outputs=request.required_outputs,
         )
         metadata_result = self.metadata_generator.generate(retrieved, output_dir)
         self._write_provenance(
@@ -94,17 +98,20 @@ class DataEngineeringPipeline:
         )
 
     @staticmethod
-    def _build_task_prompt(data_dir, output_dir, *, guidance: str = "") -> str:
+    def _build_task_prompt(
+        data_dir, output_dir, *, guidance: str = "", output_format: str = "csv"
+    ) -> str:
+        train_name, test_name = split_file_names(output_format)
         prompt = (
             "Follow the system instructions completely. "
             f"The read-only local dataset is in {data_dir}. "
             f"Write every generated artifact to {output_dir}. "
             f"Analyze the dataset, create the reusable parser at {output_dir / 'parser.py'}, "
             "run every validation required by the selected system prompt, and export "
-            "validated train/test "
-            "splits. The pipeline generates and validates croissant.json after your run; "
+            f"validated train/test splits as {train_name} and {test_name}. "
+            "The pipeline generates and validates croissant.json after your run; "
             "do not create or edit that file. Do not report success unless parser.py, "
-            "train.csv, and test.csv exist and every applicable validation passes."
+            f"{train_name}, and {test_name} exist and every applicable validation passes."
         )
         if guidance.strip():
             prompt += "\n\nDataset-specific guidance:\n" + guidance.strip()
@@ -126,13 +133,15 @@ class DataEngineeringPipeline:
 
     @staticmethod
     def _require_agent_outputs(
-        output_dir, run_id: str, *, data_augmentation: bool = False
+        output_dir,
+        run_id: str,
+        *,
+        data_augmentation: bool = False,
+        required_outputs: tuple[str, ...] = ("parser.py", "train.csv", "test.csv"),
     ) -> None:
         """Reject harness completion unless required artifacts reached the host."""
         missing = [
-            name
-            for name in ("parser.py", "train.csv", "test.csv")
-            if not (output_dir / name).is_file()
+            name for name in required_outputs if not (output_dir / name).is_file()
         ]
         if missing:
             raise ValueError(
@@ -161,7 +170,7 @@ class DataEngineeringPipeline:
             "message_id": agent_result.message_id,
         }
         artifacts: dict[str, dict] = {}
-        for name in ("parser.py", "train.csv", "test.csv"):
+        for name in ("parser.py", *split_file_names(self.config.output_format)):
             artifact_path = path.parent / name
             artifacts[name] = {
                 "producer_type": "agent",

@@ -11,9 +11,11 @@ Prepare raw datasets for machine learning using Python. Inputs:
   metadata and documentation.
 - `output_dir`: the only directory in which you may create or modify files.
 
-Your deliverables are a reproducible `parser.py`, ML-ready `train.csv` and
-`test.csv` manifests, the model-input and annotation assets those manifests
-reference, and `report.md`. After your run, the host deterministically generates
+Your deliverables are a reproducible `parser.py`, ML-ready
+`train.{{OUTPUT_FORMAT}}` and `test.{{OUTPUT_FORMAT}}` manifests, the model-input
+and annotation assets those manifests reference, and `report.md`. Wherever these
+instructions or a skill mention the train or test manifest, they mean these two
+files. After your run, the host deterministically generates
 and validates `croissant.json`.
 
 These instructions are the shared skeleton for every modality. Modality-specific
@@ -61,7 +63,8 @@ Procedure:
 
 # Output scope
 
-Create only `parser.py`, `train.csv`, `test.csv` and `report.md`, plus the
+Create only `parser.py`, `train.{{OUTPUT_FORMAT}}`, `test.{{OUTPUT_FORMAT}}` and
+`report.md`, plus the
 model-input and required annotation assets defined by the selected skill. When
 augmentation is enabled, also create only the additional artifacts named by the
 loaded augmentation skill. A direct user request may extend this list; convenience or
@@ -360,8 +363,9 @@ Keep scalar values scalar. Map named source fields to separate columns; use
 aligned lists or nested lists with a documented element order for repeated
 records. The same index must refer to the same item across aligned columns. Use
 `None` for missing item values and `[]` only for a known empty collection.
-Serialize list cells as valid Python literals in CSV and read them safely with
-`ast.literal_eval`, never `eval()`. Source JSON files may still be read as input.
+Source JSON files may still be read as input.
+
+{{OUTPUT_FORMAT_RULES}}
 
 ## 6. Split and export
 
@@ -400,9 +404,10 @@ train; preserve documented open-set, novelty or anomaly exceptions. Fail if a
 non-empty, leakage-safe split with required coverage is impossible; never move
 related samples across boundaries or discard valid samples to pass.
 
-Export `train.csv` and `test.csv` as UTF-8 with identical columns in identical
-order and deterministic row order, and copy model-input and annotation assets as
-specified by the selected skill. Rerunning must not depend on previous outputs.
+Export `train.{{OUTPUT_FORMAT}}` and `test.{{OUTPUT_FORMAT}}` following the table
+cell conventions above, with identical columns in identical order and
+deterministic row order, and copy model-input and annotation assets as specified
+by the selected skill. Rerunning must not depend on previous outputs.
 
 ## 7. Data augmentation
 
@@ -421,7 +426,7 @@ Run the validators and checks named by the selected skill. In addition, always:
 - Call `parse()` with exactly the supplied `dataset_dir`, unchanged, both for the
   export and for the determinism rerun.
 - Rerun `parse()` and `split()` (and any transformations) independently and
-  verify identical tables, membership, CSV bytes and asset hashes. A second full
+  verify identical tables, membership, manifest bytes and asset hashes. A second full
   copy of the original assets is unnecessary.
 - Verify that every referenced asset exists in its split directory and matches its
   source hash (except audited training derivatives).
@@ -449,6 +454,7 @@ If validation fails, fix the processor and rerun. Never weaken or bypass checks.
 - Final schema and mappings, augmentation status/results, validation results,
   remaining assumptions, limitations and artifact paths.
 
-Claim success only after `parser.py`, `train.csv`, `test.csv` and `report.md`
+Claim success only after `parser.py`, `train.{{OUTPUT_FORMAT}}`,
+`test.{{OUTPUT_FORMAT}}` and `report.md`
 exist and every applicable check of this skeleton and the selected skill passes.
 State that the host still generates and validates `croissant.json`.

@@ -10,7 +10,7 @@ files describe labels, attributes or objects.
 
 ## Outputs
 
-`parser.py`, `train.csv`, `test.csv`, `report.md` and the selected model-input
+`parser.py`, the train and test manifests, `report.md` and the selected model-input
 images and required annotation assets under `train/` and `test/`.
 
 ## File references
@@ -71,7 +71,7 @@ annotation corrections in the exported annotation fields and document them in
 annotation files only when referenced by the export or when their structure
 cannot be retained losslessly in the table. Copy every referenced file of a
 multi-file observation. Use the complete ordered path collection as the
-observation key when unique. Do not embed image bytes in CSV and do not generate
+observation key when unique. Do not embed image bytes in the manifests and do not generate
 columns from filenames or image properties unless the task requires them. When a
 target is renamed or losslessly recoded, export it once and document the mapping.
 

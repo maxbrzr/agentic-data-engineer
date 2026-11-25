@@ -10,7 +10,7 @@ spectrograms are the model inputs.
 
 ## Outputs
 
-`parser.py`, `train.csv`, `test.csv`, `report.md` and the selected model-input
+`parser.py`, the train and test manifests, `report.md` and the selected model-input
 files and required annotation assets under `train/` and `test/`.
 
 ## File references
@@ -71,9 +71,9 @@ Choose and justify one representation for every row in both splits:
 Use stable source-based filenames, portable paths and collision checks. Keep the
 original source file names, even when they contain target tokens such as
 `normal`/`anomaly`. Replace only owned outputs, remove stale owned
-model assets and replace CSVs atomically where practical. Use the complete ordered
+model assets and replace the manifests atomically where practical. Use the complete ordered
 path collection as the observation key when unique. Never embed audio bytes or
-feature arrays in CSV and do not add generated audit columns. Use hashes
+feature arrays in the manifests and do not add generated audit columns. Use hashes
 internally for checks.
 
 ## Task schemas

@@ -123,10 +123,10 @@ original train only. Keep `parse()`'s fixed preprocessing; any temporary sampler
 representation must map back to the export schema. If cross-validation is
 performed later, regenerate augmentation separately inside each training fold.
 
-Append accepted augmented observations directly to `train.csv` alongside all
-original training rows, using the same export schema. Keep `test.csv` as the
+Append accepted augmented observations directly to the train manifest alongside all
+original training rows, using the same export schema. Keep the test manifest as the
 unchanged evaluation split; never augment it. Write `augmentation.csv` as lineage
-and transformation documentation, not as a replacement for augmented `train.csv`.
+and transformation documentation, not as a replacement for the augmented train manifest.
 
 Write one audit row per added training observation with this schema:
 
@@ -134,7 +134,7 @@ Write one audit row per added training observation with this schema:
 row_index,original_row_index,technique,seed,parameters,original_sha256,augmented_sha256
 ```
 
-Indices are zero-based data-row positions in final `train.csv`, excluding the
+Indices are zero-based data-row positions in the final train manifest, excluding the
 header and assigned after final ordering. `original_row_index` identifies a retained
 original parent; for multiple parents it identifies the anchor. In `parameters`,
 record ordered `parent_row_indices`, corresponding `parent_sha256` values, weights
@@ -191,6 +191,6 @@ estimates. A positive number of usable variants is required for success.
 Report selected/rejected methods and evidence, affected fields, settings, count
 policy, seed, library versions, original/derived counts and validation. Include a
 compact before/after sample and distribution comparison in `report.md`, and print
-training counts. Report success only after augmented rows are exported in `train.csv`, the
+training counts. Report success only after augmented rows are exported in the train manifest, the
 `augmentation.csv` is exported, the files pass validation and the report records
 the augmentation results.

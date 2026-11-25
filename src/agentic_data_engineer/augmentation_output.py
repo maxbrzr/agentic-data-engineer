@@ -1,7 +1,6 @@
 import csv
 from pathlib import Path
 
-
 def augmentation_audit_error(output_dir: Path) -> str | None:
     """Check that the augmentation audit has a header and at least one entry."""
     path = output_dir / "augmentation.csv"

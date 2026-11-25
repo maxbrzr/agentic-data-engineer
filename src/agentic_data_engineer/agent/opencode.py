@@ -20,7 +20,6 @@ from .provider_env import provider_environment_name
 ClientFactory = Callable[..., Any]
 Sleeper = Callable[[float], None]
 
-REQUIRED_OUTPUTS = ("parser.py", "train.csv", "test.csv")
 TRANSIENT_PROVIDER_MARKERS = (
     "no provider available",
     "rate limit",
@@ -377,13 +376,15 @@ class OpencodeHarness:
     @staticmethod
     def _missing_outputs(request: AgentRequest) -> list[str]:
         missing = [
-            name for name in REQUIRED_OUTPUTS if not (request.output_dir / name).is_file()
+            name
+            for name in request.required_outputs
+            if not (request.output_dir / name).is_file()
         ]
         if request.data_augmentation:
             error = augmentation_audit_error(request.output_dir)
             if error:
                 missing.append(
-                    f"{error}; export the augmented observations in train.csv "
+                    f"{error}; export the augmented observations in the train manifest "
                     "and record them in augmentation.csv"
                 )
         return missing
@@ -396,7 +397,7 @@ class OpencodeHarness:
             f"{missing}. Resume from the work already completed in this session; "
             "do not restart exploration and do not read complete raw tables with "
             "the read tool. Create the missing artifacts, run the required "
-            "validations, and verify parser.py, train.csv, and test.csv exist "
+            "validations, and verify that all of these artifacts exist "
             "before finishing."
         )
 

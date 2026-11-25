@@ -21,7 +21,7 @@ skill applies to everything that concerns its own modality only.
 
 ## Outputs
 
-`parser.py`, `train.csv`, `test.csv`, `report.md` and the selected model-input
+`parser.py`, the train and test manifests, `report.md` and the selected model-input
 files and required annotation assets of every included modality under `train/`
 and `test/`.
 
