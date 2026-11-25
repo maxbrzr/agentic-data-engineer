@@ -12,6 +12,7 @@ from ..contracts import AgentRequest, AgentRunResult, ModelConfig
 from .opencode_logging import save_session_messages, watch_session_events
 from .opencode_sandbox import (
     AttestationReader,
+    OpencodeSandboxManager,
     read_sandbox_attestation,
 )
 from .provider_env import provider_environment_name
@@ -75,11 +76,13 @@ class OpencodeHarness:
         client_factory: ClientFactory = Opencode,
         sleeper: Sleeper = sleep,
         attestation_reader: AttestationReader = read_sandbox_attestation,
+        sandbox_manager: OpencodeSandboxManager | None = None,
     ) -> None:
         self.settings = settings or OpencodeSettings()
         self._client_factory = client_factory
         self._sleeper = sleeper
         self._attestation_reader = attestation_reader
+        self._sandbox_manager = sandbox_manager
 
     @property
     def name(self) -> str:
@@ -87,6 +90,14 @@ class OpencodeHarness:
 
     def run(self, request: AgentRequest, model: ModelConfig) -> AgentRunResult:
         request.output_dir.mkdir(parents=True, exist_ok=True)
+        if self._sandbox_manager is not None:
+            # The container mounts only this run directory, so it is
+            # (re)started here, after the pipeline created the directory.
+            self._sandbox_manager.ensure(
+                request.dataset.spec.key,
+                request.output_dir,
+                required_provider=model.provider_id,
+            )
         if self.settings.require_sandbox_preflight:
             self._validate_sandbox(request, model)
         client = self._client_factory(base_url=self.settings.base_url)
@@ -234,7 +245,7 @@ class OpencodeHarness:
                 "OpenCode sandbox preflight failed before an agent session was "
                 "created. The localhost sandbox attestation endpoint did not "
                 "expose a valid mount marker. Start the matching container with "
-                f"`./scripts/opencode start {expected_key}`."
+                f"`./scripts/opencode start {expected_key} {expected_output}`."
             ) from exc
 
         actual_key = marker.get("example_key")
@@ -285,8 +296,8 @@ class OpencodeHarness:
             raise ValueError(
                 "OpenCode sandbox preflight failed before an agent session was "
                 f"created: {details}. Reconfigure the container with "
-                f"`./scripts/opencode start {expected_key}` and rerun "
-                "the pipeline."
+                f"`./scripts/opencode start {expected_key} {expected_output}` "
+                "and rerun the pipeline."
             )
 
     @staticmethod

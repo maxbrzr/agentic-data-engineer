@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--prompt",
         type=Path,
-        help="Agent prompt path. Defaults to prompts/data-engineer.md in the workspace.",
+        help="Agent prompt path. Defaults to prompts/skill-based/system.md in the workspace.",
     )
     parser.add_argument(
         "--opencode-url",
@@ -86,7 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Do not automatically start or switch the local OpenCode Compose "
-            "sandbox. Mount verification remains enabled."
+            "sandbox. Mount verification remains enabled; the running container "
+            "must already mount the new run directory, which normally only the "
+            "automatic per-run start does."
         ),
     )
     parser.add_argument(
@@ -156,6 +158,7 @@ def _create_harness(
     pi_retry_backoff_seconds: float,
     pi_timeout_seconds: float,
     pi_stall_timeout_seconds: float,
+    sandbox_manager=None,
 ):
     if name == "pi":
         from .agent.pi import PiHarness, PiSettings
@@ -182,7 +185,8 @@ def _create_harness(
             max_provider_retries=provider_retries,
             retry_backoff_seconds=retry_backoff_seconds,
             require_sandbox_preflight=True,
-        )
+        ),
+        sandbox_manager=sandbox_manager,
     )
 
 
@@ -226,7 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.no_manage_opencode_sandbox:
             sandbox_manager = configured_sandbox
 
-    prompt_path = args.prompt or workspace_root / "prompts" / "data-engineer.md"
+    prompt_path = args.prompt or workspace_root / "prompts" / "skill-based" / "system.md"
     config = PipelineConfig(
         workspace_root=workspace_root,
         prompt_path=prompt_path,
@@ -256,6 +260,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             pi_retry_backoff_seconds=args.pi_retry_backoff,
             pi_timeout_seconds=args.pi_timeout,
             pi_stall_timeout_seconds=args.pi_stall_timeout,
+            sandbox_manager=sandbox_manager,
         ),
         metadata_generator=CroissantBakerMetadataGenerator(),
         config=config,
@@ -263,8 +268,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     keys = tuple(EXAMPLE_DATASETS) if args.all else tuple(args.example)
     for key in keys:
-        if sandbox_manager is not None:
-            sandbox_manager.ensure(key, required_provider=provider_id)
+        # The OpenCode harness starts the sandbox per run directory.
         result = pipeline.run(key)
         print(
             f"{result.dataset.spec.key}: harness={result.agent.harness}, "

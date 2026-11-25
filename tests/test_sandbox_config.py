@@ -78,7 +78,7 @@ class SandboxConfigurationTests(unittest.TestCase):
             compose,
         )
         self.assertIn(
-            'source: "${ADE_ROOT}/output/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"',
+            'source: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"',
             compose,
         )
         # One read-only data bind plus the service's read-only root filesystem.
@@ -136,6 +136,8 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn('ADE_UID=$(id -u)', launcher)
         self.assertIn('ADE_GID=$(id -g)', launcher)
         self.assertIn("--force-recreate", launcher)
+        self.assertIn('export ADE_RUN_DIR="$run_dir"', launcher)
+        self.assertIn('"$runs_root"/*/*', launcher)
 
     def test_cli_documents_automatic_sandbox_management(self):
         cli = (
@@ -145,7 +147,8 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("--no-manage-opencode-sandbox", cli)
         self.assertIn("--pi-stall-timeout", cli)
         self.assertNotIn("--skip-opencode-sandbox-check", cli)
-        self.assertIn(
+        self.assertIn("sandbox_manager=sandbox_manager", cli)
+        self.assertNotIn(
             "sandbox_manager.ensure(key, required_provider=provider_id)",
             cli,
         )
@@ -181,7 +184,7 @@ class SandboxConfigurationTests(unittest.TestCase):
             compose,
         )
         self.assertIn(
-            'source: "${ADE_ROOT}/output/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"',
+            'source: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"',
             compose,
         )
         self.assertEqual(2, compose.count("read_only: true"))

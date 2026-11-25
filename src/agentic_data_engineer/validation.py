@@ -1595,10 +1595,18 @@ def test_croissant_numeric_columns_have_numeric_types(
         record_set = _record_set_by_name(metadata, split_name)
         if record_set is None:
             raise ValueError(f"Croissant record set is missing: {split_name!r}.")
-        sample = pd.read_csv(_split_csv_path(path, split_name), nrows=1000)
+        # A column is numeric only if it is numeric in every chunk; a leading
+        # sample can miss later non-numeric values (e.g. mixed codes).
+        numeric_columns: list[str] | None = None
+        for chunk in pd.read_csv(_split_csv_path(path, split_name), chunksize=100_000):
+            chunk_numeric = set(chunk.select_dtypes(include=["number"]).columns)
+            if numeric_columns is None:
+                numeric_columns = [c for c in chunk.columns if c in chunk_numeric]
+            else:
+                numeric_columns = [c for c in numeric_columns if c in chunk_numeric]
         fields = _field_map(record_set)
         bad_types = []
-        for column in sample.select_dtypes(include=["number"]).columns:
+        for column in numeric_columns or []:
             if time_col is not None and column == time_col:
                 continue
             field = fields.get(column)

@@ -23,15 +23,23 @@ compose_file="$project_root/compose.pi.yml"
 dataset_dir="$project_root/data/$example_key"
 output_dir="$project_root/output/$example_key"
 
-case "$request_file" in
-    "$output_dir"/*) ;;
+mkdir -p "$dataset_dir" "$output_dir"
+
+# Only the request's run directory is mounted, so the agent cannot see earlier runs.
+run_dir=$(CDPATH= cd -- "$(dirname -- "$request_file")" && pwd -P)
+runs_root=$(CDPATH= cd -- "$output_dir" && pwd -P)/runs
+case "$run_dir" in
+    "$runs_root"/*/*|"$runs_root"/)
+        echo "Pi request file must be directly inside one run directory below $runs_root" >&2
+        exit 2
+        ;;
+    "$runs_root"/*) ;;
     *)
-        echo "Pi request file must be inside $output_dir" >&2
+        echo "Pi request file must be directly inside one run directory below $runs_root" >&2
         exit 2
         ;;
 esac
-
-mkdir -p "$dataset_dir" "$output_dir"
+request_file="$run_dir/$(basename -- "$request_file")"
 
 ADE_UID=$(id -u)
 ADE_GID=$(id -g)
@@ -39,6 +47,7 @@ export ADE_ROOT="$project_root"
 export ADE_UID
 export ADE_GID
 export EXAMPLE_KEY="$example_key"
+export ADE_RUN_DIR="$run_dir"
 export PI_REQUEST_FILE="$request_file"
 
 exec docker compose --file "$compose_file" run \

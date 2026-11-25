@@ -29,7 +29,15 @@ discovery and publishing are not implemented yet:
 | `bearing` | Audio anomaly detection |
 
 Workpieces uses the existing `data/Workpieces image dataset/` directory. Run it with
-`--example "Workpieces image dataset" --prompt prompts/image-data-engineer.md`.
+`--example "Workpieces image dataset" --prompt legacy/prompts/image-data-engineer.md`.
+
+## Prompts
+
+- `prompts/skill-based/` (default): shared system skeleton plus modality and
+  augmentation skills; see its README.
+- `legacy/prompts/`: the previous monolithic prompts per modality, kept for
+  reference and comparison runs via `--prompt legacy/prompts/<name>.md`. They are
+  not copied into the agent images.
 
 ## Quick start
 
@@ -67,7 +75,7 @@ uv run --extra opencode agentic-data-engineer \
   --harness opencode \
   --provider kit \
   --model kit.qwen3.5-397b-A17b \
-  --prompt prompts/image-data-engineer.md
+  --prompt legacy/prompts/image-data-engineer.md
 ```
 
 Audio datasets use the same pipeline with an explicit audio prompt:
@@ -78,7 +86,7 @@ uv run --extra opencode agentic-data-engineer \
   --harness opencode \
   --provider kit \
   --model kit.qwen3.5-397b-A17b \
-  --prompt prompts/audio-data-engineer.md
+  --prompt legacy/prompts/audio-data-engineer.md
 ```
 
 OpenCode is selected automatically and uses
@@ -175,12 +183,19 @@ run directory.
 
 ## Optional data augmentation
 
-Augmentation is disabled by default. Each main prompt has a matching, initially
-empty subprompt in `prompts/augmentation/`, for example:
+> Do not use `--data-augmentation` for document (PDF/plain-text) datasets with
+> `prompts/skill-based/`: there is no document augmentation skill yet, so the
+> agent exports originals only and the host rejects the run because
+> `augmentation.csv` is missing.
+
+Augmentation is disabled by default. Each main prompt has a matching subprompt
+in an `augmentation/` folder next to it, for example:
 
 ```text
-prompts/image-data-engineer.md
-prompts/augmentation/image-data-engineer.md
+prompts/skill-based/system.md
+prompts/skill-based/augmentation/system.md
+legacy/prompts/image-data-engineer.md
+legacy/prompts/augmentation/image-data-engineer.md
 ```
 
 Write the augmentation instructions in the matching subprompt, then add
@@ -195,7 +210,6 @@ Source files and evaluation data remain unchanged. The agent must track source
 lineage, use a recorded seed and report techniques, parameters, counts and
 validation results. This feature supplies instructions; it does not itself
 implement augmentation algorithms or independently verify their execution.
-See [the subprompt guide](prompts/augmentation/README.md) for custom prompts.
 
 Add `--test` to print the fully composed system prompt, including the active
 augmentation policy and subprompt, before the run. The pipeline still executes
@@ -223,7 +237,8 @@ Docker. A common interface keeps the pipeline independent of harness and model.
 The agent container receives:
 
 - `data/<example>/` as read-only;
-- `output/<example>/` as writable;
+- only the current run directory `output/<example>/runs/<run>/` as writable,
+  so earlier runs are not visible to the agent;
 - an otherwise read-only container filesystem and isolated temporary storage;
 - network access only as required for provider calls.
 
@@ -232,7 +247,9 @@ It runs as a non-root user with Linux capabilities dropped,
 raw data is writable or the output directory is not writable. Other datasets
 and their outputs are outside the writable boundary.
 
-OpenCode runs as a local service; Pi runs as a disposable one-shot container.
+OpenCode runs as a local service that the CLI restarts for every run with that
+run's directory mounted (`./scripts/opencode start <example> <run-dir>`); Pi runs
+as a disposable one-shot container per turn.
 
 ## Outputs
 

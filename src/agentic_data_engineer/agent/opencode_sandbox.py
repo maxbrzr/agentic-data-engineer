@@ -81,7 +81,7 @@ def _is_within(path: Path, parent: Path) -> bool:
 
 @dataclass(slots=True)
 class OpencodeSandboxManager:
-    """Ensure that the local Compose sandbox matches one example."""
+    """Ensure that the local Compose sandbox mounts exactly one run directory."""
 
     project_root: Path
     base_url: str = "http://127.0.0.1:54321"
@@ -106,13 +106,17 @@ class OpencodeSandboxManager:
     def ensure(
         self,
         example_key: str,
+        output_dir: Path,
         *,
         required_provider: str | None = None,
     ) -> None:
-        """Start or switch the sandbox unless its marker already matches."""
+        """Start or switch the sandbox unless it already mounts this run directory."""
         self._require_provider_environment(required_provider)
-        if self._matches(example_key, required_provider=required_provider):
-            print(f"OpenCode sandbox already matches {example_key}.")
+        output_dir = output_dir.expanduser().resolve()
+        if self._matches(
+            example_key, output_dir, required_provider=required_provider
+        ):
+            print(f"OpenCode sandbox already matches {output_dir}.")
             return
 
         launcher = self.project_root / "scripts" / "opencode"
@@ -122,10 +126,10 @@ class OpencodeSandboxManager:
                 f"not exist: {launcher}"
             )
 
-        print(f"Starting OpenCode sandbox for {example_key}...")
+        print(f"Starting OpenCode sandbox for {example_key} run {output_dir.name}...")
         try:
             self.command_runner(
-                [str(launcher), "start", example_key],
+                [str(launcher), "start", example_key, str(output_dir)],
                 cwd=self.project_root,
                 check=True,
             )
@@ -135,7 +139,9 @@ class OpencodeSandboxManager:
                 "Confirm that Docker Desktop is running and retry."
             ) from exc
 
-        if not self._matches(example_key, required_provider=required_provider):
+        if not self._matches(
+            example_key, output_dir, required_provider=required_provider
+        ):
             raise RuntimeError(
                 "The OpenCode sandbox started, but its output bind did not pass "
                 f"the host visibility check for {example_key!r}."
@@ -144,11 +150,11 @@ class OpencodeSandboxManager:
     def _matches(
         self,
         example_key: str,
+        expected_output: Path,
         *,
         required_provider: str | None = None,
     ) -> bool:
         expected_data = (self.project_root / "data" / example_key).resolve()
-        expected_output = (self.project_root / "output" / example_key).resolve()
         try:
             marker = self.attestation_reader(
                 str(self.attestation_url),

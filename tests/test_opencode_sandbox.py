@@ -105,10 +105,11 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             marker = {
                 "example_key": "chemical-process-safety",
                 "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety"),
+                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
                 "data_read_only": True,
                 "output_writable": True,
             }
@@ -121,7 +122,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
                 ),
             )
 
-            manager.ensure("chemical-process-safety")
+            manager.ensure("chemical-process-safety", run_dir)
 
             self.assertEqual([], runner_calls)
 
@@ -130,10 +131,11 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             marker = {
                 "example_key": "chemical-process-safety",
                 "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety"),
+                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
                 "data_read_only": True,
                 "output_writable": True,
             }
@@ -156,7 +158,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
                 ),
             )
 
-            manager.ensure("chemical-process-safety")
+            manager.ensure("chemical-process-safety", run_dir)
 
             self.assertEqual(1, len(runner_calls))
             args, kwargs = runner_calls[0]
@@ -166,6 +168,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
                         str(launcher),
                         "start",
                         "chemical-process-safety",
+                        str(run_dir),
                     ],
                 ),
                 args,
@@ -178,6 +181,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             config_path = root / "docker" / "opencode" / "opencode.json"
             config_path.parent.mkdir(parents=True)
             config_path.write_text('{"model":"new-model"}\n', encoding="utf-8")
@@ -185,7 +189,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             base_marker = {
                 "example_key": "chemical-process-safety",
                 "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety"),
+                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
                 "data_read_only": True,
                 "output_writable": True,
             }
@@ -208,7 +212,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
                 ),
             )
 
-            manager.ensure("chemical-process-safety")
+            manager.ensure("chemical-process-safety", run_dir)
 
             self.assertEqual(1, len(runner_calls))
 
@@ -221,6 +225,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             launcher = root / "scripts" / "opencode"
             launcher.parent.mkdir()
             launcher.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -234,11 +239,12 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
                 RuntimeError,
                 r"Docker Desktop is running",
             ):
-                manager.ensure("chemical-process-safety")
+                manager.ensure("chemical-process-safety", run_dir)
 
     def test_gwdg_requires_nonempty_saia_key_in_dotenv(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             (root / ".env").write_text("SAIA_API_KEY=\n", encoding="utf-8")
             manager = OpencodeSandboxManager(project_root=root)
 
@@ -248,6 +254,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             ):
                 manager.ensure(
                     "chemical-process-safety",
+                    run_dir,
                     required_provider="gwdg",
                 )
 
@@ -255,6 +262,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
         runner_calls = []
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             (root / ".env").write_text(
                 "SAIA_API_KEY=test-only-key\n",
                 encoding="utf-8",
@@ -262,7 +270,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             marker = {
                 "example_key": "chemical-process-safety",
                 "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety"),
+                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
                 "data_read_only": True,
                 "output_writable": True,
                 "configured_providers": ["gwdg"],
@@ -277,6 +285,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
 
             manager.ensure(
                 "chemical-process-safety",
+                run_dir,
                 required_provider="gwdg",
             )
 
@@ -285,6 +294,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
     def test_kit_requires_nonempty_api_key_in_dotenv(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             (root / ".env").write_text("KIT_AI_API_KEY=\n", encoding="utf-8")
             manager = OpencodeSandboxManager(project_root=root)
 
@@ -294,6 +304,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             ):
                 manager.ensure(
                     "chemical-process-safety",
+                    run_dir,
                     required_provider="kit",
                 )
 
@@ -301,6 +312,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
         runner_calls = []
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             (root / ".env").write_text(
                 "KIT_AI_API_KEY=test-only-key\n",
                 encoding="utf-8",
@@ -308,7 +320,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             marker = {
                 "example_key": "chemical-process-safety",
                 "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety"),
+                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
                 "data_read_only": True,
                 "output_writable": True,
                 "configured_providers": ["kit"],
@@ -323,6 +335,7 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
 
             manager.ensure(
                 "chemical-process-safety",
+                run_dir,
                 required_provider="kit",
             )
 

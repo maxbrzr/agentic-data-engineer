@@ -36,6 +36,9 @@ def main() -> int:
         "--no-context-files",
         "--no-extensions",
         "--no-skills",
+        # Explicit skill paths still load with --no-skills (no other discovery).
+        "--skill",
+        "/etc/pi/skills",
         "--no-prompt-templates",
         "--no-themes",
         "--no-approve",

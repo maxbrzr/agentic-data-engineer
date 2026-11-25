@@ -86,6 +86,9 @@
     }
   },
   "share": "disabled",
+  "skills": {
+    "paths": ["/etc/opencode/skills"]
+  },
   "permission": {
     "*": "allow",
     "read": "allow",
@@ -102,6 +105,7 @@
     "websearch": "deny",
     "task": "deny",
     "question": "deny",
-    "doom_loop": "deny"
+    "doom_loop": "deny",
+    "skill": "allow"
   }
 }

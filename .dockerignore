@@ -9,3 +9,7 @@
 !docker/opencode/**
 !docker/pi/
 !docker/pi/**
+!prompts/
+!prompts/skill-based/
+!prompts/skill-based/skills/
+!prompts/skill-based/skills/**
