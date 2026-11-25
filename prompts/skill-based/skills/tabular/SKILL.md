@@ -18,10 +18,11 @@ rows reference files needed to use the observations (see Export).
 
 ## File references
 
-When an observation has a `file_name`, export that reference once. Keep values
-such as source table names internal when needed for joins, grouping or
-validation, and document path mappings in `report.md`. Purely tabular datasets
-without per-observation files need no `file_name` column.
+When an observation references files, export that reference once in a column
+named after the file's modality (`<modality>_file_name`, e.g. `image_file_name`).
+Keep values such as source table names internal when needed for joins, grouping
+or validation, and document path mappings in `report.md`. Purely tabular datasets
+without per-observation files need no file reference column.
 
 ## Large-table inspection
 

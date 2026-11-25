@@ -1,0 +1,12 @@
+[project]
+name = "ade-mcp-server"
+version = "0.1.0"
+description = "MCP server for the agentic data engineer (Streamable HTTP)"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp==2.3.*",
+]
+
+[tool.uv]
+# Not a buildable package; the Docker image runs mcp_server/ directly.
+package = false

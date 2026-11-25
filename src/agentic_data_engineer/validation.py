@@ -498,20 +498,26 @@ def test_image_manifests(
     target_col: str | None = None,
     *,
     multi_label: bool = False,
+    file_column: str = "file_name",
+    allow_repeated_files: bool = False,
 ) -> None:
-    """Check manifest schemas and keys, plus optional classification targets."""
+    """Check manifest schemas and keys, plus optional classification targets.
+
+    ``allow_repeated_files`` permits several rows of one split to reference the
+    same file (e.g. one recording-level image repeated over time points).
+    """
     test_split_schema(train_df, test_df)
     for split_name, manifest in (("train", train_df), ("test", test_df)):
-        _require_columns(manifest, ["file_name"], dataframe_name=split_name)
-        paths = manifest["file_name"]
+        _require_columns(manifest, [file_column], dataframe_name=split_name)
+        paths = manifest[file_column]
         if paths.isna().any():
-            raise ValueError(f"{split_name} contains missing file_name values.")
-        if paths.duplicated().any():
-            raise ValueError(f"{split_name} contains duplicate file_name values.")
+            raise ValueError(f"{split_name} contains missing {file_column} values.")
+        if not allow_repeated_files and paths.duplicated().any():
+            raise ValueError(f"{split_name} contains duplicate {file_column} values.")
 
-    shared_paths = set(train_df["file_name"]) & set(test_df["file_name"])
+    shared_paths = set(train_df[file_column]) & set(test_df[file_column])
     if shared_paths:
-        raise ValueError("Train and test reference the same file_name values.")
+        raise ValueError(f"Train and test reference the same {file_column} values.")
 
     if target_col is None:
         return
@@ -643,6 +649,7 @@ def test_image_files(
     manifest_df: pd.DataFrame,
     output_dir: str | Path,
     split_name: str,
+    file_column: str = "file_name",
 ) -> dict[str, str]:
     """Require every manifest image to be safe, present, and fully decodable.
 
@@ -653,14 +660,15 @@ def test_image_files(
 
     _require_dataframe(manifest_df, f"{split_name} manifest")
     _require_columns(
-        manifest_df, ["file_name"], dataframe_name=f"{split_name} manifest"
+        manifest_df, [file_column], dataframe_name=f"{split_name} manifest"
     )
     root = Path(output_dir)
     if not root.is_dir():
         raise ValueError(f"output_dir is not a directory: {root}.")
 
     hashes: dict[str, str] = {}
-    for file_name in manifest_df["file_name"]:
+    # Each distinct file is checked once, even when several rows reference it.
+    for file_name in dict.fromkeys(manifest_df[file_column]):
         path = _resolve_image_path(root, file_name, split_name)
         try:
             with Image.open(path) as image:
@@ -678,15 +686,16 @@ def test_image_directory_matches_manifest(
     manifest_df: pd.DataFrame,
     output_dir: str | Path,
     split_name: str,
+    file_column: str = "file_name",
 ) -> None:
     """Require an exact match between manifest paths and exported image files."""
     _require_dataframe(manifest_df, f"{split_name} manifest")
     _require_columns(
-        manifest_df, ["file_name"], dataframe_name=f"{split_name} manifest"
+        manifest_df, [file_column], dataframe_name=f"{split_name} manifest"
     )
     root = Path(output_dir)
     image_dir = root / split_name / "images"
-    expected = set(manifest_df["file_name"].tolist())
+    expected = set(manifest_df[file_column].tolist())
     actual = {
         path.relative_to(root).as_posix()
         for path in image_dir.rglob("*")
@@ -740,6 +749,8 @@ def test_image_validation(
     multi_label: bool = False,
     list_columns: Sequence[str] | None = None,
     check_content_overlap: bool = True,
+    file_column: str = "file_name",
+    allow_repeated_files: bool = False,
 ) -> None:
     """Run generic gatekeeper checks for exported image train/test splits."""
     root = Path(output_dir)
@@ -759,13 +770,18 @@ def test_image_validation(
     train_df = pd.read_csv(train_path)
     test_df = pd.read_csv(test_path)
     test_image_manifests(
-        train_df, test_df, target_col, multi_label=multi_label
+        train_df,
+        test_df,
+        target_col,
+        multi_label=multi_label,
+        file_column=file_column,
+        allow_repeated_files=allow_repeated_files,
     )
     _test_inline_list_columns(train_df, test_df, list_columns)
-    train_hashes = test_image_files(train_df, root, "train")
-    test_hashes = test_image_files(test_df, root, "test")
-    test_image_directory_matches_manifest(train_df, root, "train")
-    test_image_directory_matches_manifest(test_df, root, "test")
+    train_hashes = test_image_files(train_df, root, "train", file_column)
+    test_hashes = test_image_files(test_df, root, "test", file_column)
+    test_image_directory_matches_manifest(train_df, root, "train", file_column)
+    test_image_directory_matches_manifest(test_df, root, "test", file_column)
     test_no_within_split_image_duplicates(train_hashes, "train")
     test_no_within_split_image_duplicates(test_hashes, "test")
     if check_content_overlap:
@@ -807,9 +823,16 @@ def test_audio_manifests(
     target_col: str | None = None,
     *,
     multi_label: bool = False,
+    file_column: str = "file_name",
 ) -> None:
     """Check manifest schemas and keys, plus optional classification targets."""
-    test_image_manifests(train_df, test_df, target_col, multi_label=multi_label)
+    test_image_manifests(
+        train_df,
+        test_df,
+        target_col,
+        multi_label=multi_label,
+        file_column=file_column,
+    )
 
 
 def _resolve_audio_path(output_dir: Path, file_name: object, split_name: str) -> Path:
@@ -908,18 +931,19 @@ def test_audio_files(
     manifest_df: pd.DataFrame,
     output_dir: str | Path,
     split_name: str,
+    file_column: str = "file_name",
 ) -> dict[str, str]:
     """Require every manifest audio asset to be safe, present, and recognizable."""
     _require_dataframe(manifest_df, f"{split_name} manifest")
     _require_columns(
-        manifest_df, ["file_name"], dataframe_name=f"{split_name} manifest"
+        manifest_df, [file_column], dataframe_name=f"{split_name} manifest"
     )
     root = Path(output_dir)
     if not root.is_dir():
         raise ValueError(f"output_dir is not a directory: {root}.")
 
     hashes: dict[str, str] = {}
-    for file_name in manifest_df["file_name"]:
+    for file_name in manifest_df[file_column]:
         path = _resolve_audio_path(root, file_name, split_name)
         suffix = path.suffix.lower()
         if suffix not in SUPPORTED_AUDIO_EXTENSIONS:
@@ -940,15 +964,16 @@ def test_audio_directory_matches_manifest(
     manifest_df: pd.DataFrame,
     output_dir: str | Path,
     split_name: str,
+    file_column: str = "file_name",
 ) -> None:
     """Require an exact match between manifest paths and exported audio files."""
     _require_dataframe(manifest_df, f"{split_name} manifest")
     _require_columns(
-        manifest_df, ["file_name"], dataframe_name=f"{split_name} manifest"
+        manifest_df, [file_column], dataframe_name=f"{split_name} manifest"
     )
     root = Path(output_dir)
     audio_dir = root / split_name / "audio"
-    expected = set(manifest_df["file_name"].tolist())
+    expected = set(manifest_df[file_column].tolist())
     actual = {
         path.relative_to(root).as_posix()
         for path in audio_dir.rglob("*")
@@ -1003,6 +1028,7 @@ def test_audio_validation(
     multi_label: bool = False,
     list_columns: Sequence[str] | None = None,
     check_content_overlap: bool = True,
+    file_column: str = "file_name",
 ) -> None:
     """Run generic gatekeeper checks for exported audio train/test splits."""
     root = Path(output_dir)
@@ -1022,13 +1048,17 @@ def test_audio_validation(
     train_df = pd.read_csv(train_path)
     test_df = pd.read_csv(test_path)
     test_audio_manifests(
-        train_df, test_df, target_col, multi_label=multi_label
+        train_df,
+        test_df,
+        target_col,
+        multi_label=multi_label,
+        file_column=file_column,
     )
     _test_inline_list_columns(train_df, test_df, list_columns)
-    train_hashes = test_audio_files(train_df, root, "train")
-    test_hashes = test_audio_files(test_df, root, "test")
-    test_audio_directory_matches_manifest(train_df, root, "train")
-    test_audio_directory_matches_manifest(test_df, root, "test")
+    train_hashes = test_audio_files(train_df, root, "train", file_column)
+    test_hashes = test_audio_files(test_df, root, "test", file_column)
+    test_audio_directory_matches_manifest(train_df, root, "train", file_column)
+    test_audio_directory_matches_manifest(test_df, root, "test", file_column)
     test_no_within_split_audio_duplicates(train_hashes, "train")
     test_no_within_split_audio_duplicates(test_hashes, "test")
     if check_content_overlap:

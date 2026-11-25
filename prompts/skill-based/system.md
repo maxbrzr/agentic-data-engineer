@@ -22,13 +22,12 @@ live in skills that you must load yourself, as described next.
 
 # Skills: detect the modality and load one skill
 
-The available skills are listed with their names and descriptions, either in the
-`skill` tool or in an available-skills list in these instructions. To load a
-skill, call the `skill` tool with its name if that tool exists; otherwise read the
-complete `SKILL.md` at the listed location with the read tool. Loading a skill
-means its full content is in your context; a name or description alone is not
-enough. There is one modality skill each
-(`tabular`, `image`, `audio`, `document`) and, for some modalities, a separate
+The available skills are listed with their names and descriptions in the
+`skill` tool. To load a skill, call the `skill` tool with its name. Loading a
+skill means its full content is in your context; a name or description alone is
+not enough. There is one modality skill each
+(`tabular`, `image`, `audio`, `document`), a `multimodal` skill for observations
+that combine several modalities and, for some modalities, a separate
 augmentation skill (`<modality>-augmentation`) that may only be loaded as
 described under *Data augmentation*. Skills are read-only instructions; never
 copy them into `output_dir` or reference them in manifests.
@@ -43,13 +42,16 @@ Procedure:
    - `image`: model inputs are image files; tables only hold labels/attributes.
    - `audio`: model inputs are audio files or existing Mel/log-Mel matrices.
    - `document`: model inputs are PDF or plain-text documents.
-   For mixed datasets, choose the modality whose inputs the documented main task
-   needs; other modalities may be inventoried and referenced but are not model
-   inputs in this run. If the evidence is genuinely ambiguous, apply a documented
-   deterministic tie-break and state the ambiguity.
+   - `multimodal`: the documented task needs model inputs from two or more of
+     these modalities for the same observation, e.g. an image plus tabular
+     measurements. The `multimodal` skill decides whether the combination is
+     worth its data loss or whether one modality alone is used.
+   If the dataset contains several kinds of files but the documented task needs
+   model inputs from only one of them, select that modality's skill. 
 3. Load the selected modality skill (as described above) before implementing
    anything. Load only one modality skill unless the first one does not fit;
-   then document why and switch.
+   then document why and switch. Exception: with `multimodal`, also load the
+   skill of every modality it includes, as that skill describes.
 4. Follow the selected skill for everything it specifies. Where the skill gives a
    stricter or explicitly overriding rule, it takes precedence over this skeleton;
    otherwise both apply.
@@ -76,7 +78,8 @@ and finalize it after all checks pass.
 
 Preserving source information does not require duplicating it: retain existing
 fields as required and reference untouched source files for other information.
-Generate no extra metadata or analyses solely for completeness. Keep code and
+Generate no extra metadata or analyses solely for completeness, if you think an analysis is 
+important, write it in `report.md`. Keep code and
 report proportional to the actual task. Host-generated files (logs, provenance,
 `croissant.json`) are outside your output scope; do not create, modify or delete
 them.
@@ -120,9 +123,10 @@ All exported paths are safe, portable POSIX paths relative to `output_dir`.
 
 # Avoid redundant file references
 
-Model-input files are referenced exactly once per observation through the column
-`file_name` (a scalar path for one file, or an ordered list of paths for several
-files belonging to the same observation). Do not add `source`,
+Model-input files are referenced once per observation through one column named
+after their modality, `<modality>_file_name`: `image_file_name`,
+`audio_file_name` or `document_file_name` (a scalar path for one file, or an
+ordered list of paths for several files belonging to the same observation). Do not add `source`,
 `source_file_name`, `source_path`, basename, stem or parent-name columns that
 repeat it or can be recovered from it. Keep source-to-output mappings internally
 and document them in `report.md`. Retain a source identifier only when it carries
@@ -183,6 +187,11 @@ ambiguous matches, and prevent accidental many-to-many row multiplication. Repor
 uncertain associations instead of guessing. Identify exact duplicates
 (SHA-256 for files) and distinguish aliases from distinct observations.
 
+Column names must come from the source (headers, schemas, documentation). If a
+source has no names for its fields, use neutral position-based names such as
+`<stream>_c0`, `<stream>_c1`, …; never assign semantic names, axis orders or
+units from convention or guesswork. A documented mapping may rename them.
+
 Standardize names, dtypes, missing markers, units and formats only with evidence
 and without losing meaning. Correct only errors whose resolution is supported;
 never guess labels or hide invalidity. Treat unresolved invalid values as gaps
@@ -200,7 +209,8 @@ No exported cell may be empty or NaN, in any modality. Resolve every gap in
 `parse()`, before splitting:
 
 - **Relevant columns** are model inputs, the split-driving target, every exported
-  alternative target candidate, task-required annotations, `file_name` and the
+  alternative target candidate, task-required annotations, the
+  `<modality>_file_name` columns and the
   key, group and time columns needed for splitting and validation. A gap in a
   relevant column makes the observation ineligible: exclude it and report reasons
   and counts per column. If a model-input column has many gaps, compare keeping it
@@ -321,8 +331,7 @@ schema.
 - `parse()` returns one canonical, fully preprocessed row per eligible
   observation with all distinct, reliably linked source fields, targets and
   annotations, including any fixed preprocessing the skill requires; file
-  references are
-  relative to `data_dir` and replaced in the same column by output-relative paths
+  references are relative to `data_dir` and replaced in the same column by output-relative paths
   during export. It validates `target_col` against `target_candidates`, supports
   every inventoried candidate as a split-target override, and rejects unknown,
   constant, identifier, group, timestamp or otherwise invalid targets with a
@@ -409,6 +418,8 @@ skeleton and the modality skill still apply to originals and evaluation data.
 
 Run the validators and checks named by the selected skill. In addition, always:
 
+- Call `parse()` with exactly the supplied `dataset_dir`, unchanged, both for the
+  export and for the determinism rerun.
 - Rerun `parse()` and `split()` (and any transformations) independently and
   verify identical tables, membership, CSV bytes and asset hashes. A second full
   copy of the original assets is unnecessary.

@@ -15,8 +15,8 @@ images and required annotation assets under `train/` and `test/`.
 
 ## File references
 
-Use exactly one model-input column, `file_name`, in the parsed DataFrame and the
-manifests: a scalar path for one image, or an ordered list of paths for several
+Use exactly one model-input column, `image_file_name`, in the parsed DataFrame
+and the manifests: a scalar path for one image, or an ordered list of paths for several
 images (views, frames) of the same observation. Do not split these into
 primary/additional/view-specific columns. Document list ordering and keep
 annotation associations. Masks and annotation files are annotations, not
@@ -106,14 +106,15 @@ not load that skill.
 
 ## Validation
 
-For scalar `file_name` values, run `test_image_validation` from
-`agentic_data_engineer.validation`. Pass `target_col=split_target_col` for
+For scalar `image_file_name` values, run `test_image_validation` from
+`agentic_data_engineer.validation` with `file_column="image_file_name"`. Pass
+`target_col=split_target_col` for
 classification or scalar anomaly labels and set `multi_label` appropriately. For
 regression, structured annotations or empty-label protocols, pass
 `target_col=None` and implement the task's target checks explicitly. Pass every
 list-valued column to `list_columns`.
 
-For list-valued `file_name` values, build an in-memory file-level validation view
+For list-valued `image_file_name` values, build an in-memory file-level validation view
 of every referenced model-input path (deduplicated, associations kept internally)
 and apply the component file, directory-coverage and duplicate checks to it;
 validate schema, targets, keys, list ordering, annotation associations and group

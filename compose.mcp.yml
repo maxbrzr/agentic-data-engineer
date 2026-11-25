@@ -1,0 +1,44 @@
+# Long-lived MCP server, independent of the agent containers.
+# Own project name, so `docker compose down` of OpenCode/Pi never stops it.
+# Start with ./scripts/mcp start (creates the shared network if needed).
+name: ade-mcp
+
+services:
+  mcp-server:
+    build:
+      context: .
+      dockerfile: mcp_server/Dockerfile
+    init: true
+    restart: unless-stopped
+    environment:
+      MCP_ALLOWED_HOSTS: "mcp-server:*,127.0.0.1:*,localhost:*"
+      MCP_ALLOWED_ORIGINS: "http://127.0.0.1:*,http://localhost:*"
+      MCP_LOG_LEVEL: INFO
+    ports:
+      # Host access for testing only (e.g. MCP Inspector).
+      - "127.0.0.1:8765:8000"
+    networks:
+      - ade-mcp
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status == 200 else 1)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+networks:
+  # Shared with agent containers later; created by ./scripts/mcp start.
+  ade-mcp:
+    external: true
+    name: ade-mcp

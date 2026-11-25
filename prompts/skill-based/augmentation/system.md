@@ -5,7 +5,8 @@ additional artifacts (such as `augmentation.csv` and `augmentation_preview.png`)
 and the augmentation checks. Additional training observations must actually be
 exported in `train.csv`.
 
-If no augmentation skill exists for the selected modality (currently `document`),
+If no augmentation skill exists for the selected modality (currently `document`
+and `multimodal`),
 do not invent one and never create `augmentation.csv` or other augmentation
 artifacts: export originals only and state in `report.md` and the completion
 response that augmentation was enabled but is unavailable for this modality.

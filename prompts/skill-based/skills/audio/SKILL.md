@@ -15,7 +15,7 @@ files and required annotation assets under `train/` and `test/`.
 
 ## File references
 
-Use exactly one model-input column, `file_name`: a scalar path for one file or an
+Use exactly one model-input column, `audio_file_name`: a scalar path for one file or an
 ordered list of paths for several associated files of one observation. Do not mix
 audio and feature paths or create extra rows for supporting assets.
 
@@ -101,8 +101,8 @@ not load that skill.
 
 ## Validation
 
-For scalar `file_name` values in waveform mode, run `test_audio_validation` from
-`agentic_data_engineer.validation`. Pass `target_col=split_target_col` for
+For scalar `audio_file_name` values in waveform mode, run `test_audio_validation`
+from `agentic_data_engineer.validation` with `file_column="audio_file_name"`. Pass `target_col=split_target_col` for
 classification or scalar anomaly labels, with `multi_label` set appropriately.
 For regression, structured targets and documented empty-label cases, pass
 `target_col=None` and implement task-specific checks. Pass every list-valued
@@ -120,7 +120,7 @@ finite non-empty numeric arrays and consistency with documented shapes, axes and
 feature settings. Do not invent missing extraction settings. Verify copies
 against source files.
 
-For list-valued `file_name` values, build an in-memory file-level validation view
+For list-valued `audio_file_name` values, build an in-memory file-level validation view
 of every referenced path and apply the component checks to it, while validating
 targets, keys, ordering, annotations and groups on the observation table. Never
 write the flattened view.

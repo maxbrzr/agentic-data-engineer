@@ -81,6 +81,9 @@
         },
         "kit.minimax-m2.7-229b": {
           "name": "MiniMax M2.7 229B (local KIT)"
+        },
+        "kit.deepseek-v4-flash": {
+          "name": "DeepSeek V4 Flash (local KIT)"
         }
       }
     }

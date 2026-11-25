@@ -71,11 +71,12 @@ output_dir/
 ## Manifests
 
 One row per primary document (see override 1). The sole identity column and primary key is a
-unique `file_name` relative to `output_dir`, e.g. `train/documents/a1b2c3.pdf`,
+unique `document_file_name` relative to `output_dir`, e.g.
+`train/documents/a1b2c3.pdf`,
 using deterministic, collision-resistant names derived from source identity
-(without encoding targets or splits) and keeping the source suffix. `parse()` returns `source_file_name`
-relative to `dataset_dir`; at export it is replaced by `file_name` (never export
-both). Store task-required targets and annotations inline; create no other
+(without encoding targets or splits) and keeping the source suffix. `parse()`
+returns `document_file_name` relative to `dataset_dir`; at export the same column
+holds the output-relative path. Store task-required targets and annotations inline; create no other
 document/group IDs or split-specific annotation CSVs.
 
 Keep tables minimal: add an authoritative field only if omitting it changes the
@@ -88,8 +89,9 @@ tables. Document every extra field's indispensable role.
 
 Use one of these as split-driving task unless documentation specifies another:
 
-- **Single-label classification:** `file_name,label`.
-- **Regression:** `file_name` and the finite numeric target named `target_col`.
+- **Single-label classification:** `document_file_name,label`.
+- **Regression:** `document_file_name` and the finite numeric target named
+  `target_col`.
 - **Multi-label classification:** `label` as a non-empty sorted Python list;
   preserve source scalar types and never mix strings and integers.
 - **Summarization:** `text` when exactly one summary exists per document;
@@ -109,7 +111,7 @@ Use one of these as split-driving task unless documentation specifies another:
   `page_number`, `label`, `xmin`, `ymin`, `xmax`, `ymax`; preserve the documented
   coordinate system and validate against page dimensions.
 - **Document pairs / similarity / entailment:** `pairs` as a list of dicts with
-  `other_file_name` and `label`, resolving within the same split; follow the
+  `other_document_file_name` and `label`, resolving within the same split; follow the
   documented ordered/unordered semantics and do not duplicate reversed pairs.
 
 If the documentation specifies a different task, follow it. Retain compatible
@@ -143,7 +145,8 @@ installed libraries. Validate that:
 1. `parser.py`, `train.csv`, `test.csv` and both document directories exist and
    are non-empty.
 2. Manifests have identical schemas and stable column order.
-3. `file_name` values are unique, portable, below `output_dir` and point into the
+3. `document_file_name` values are unique, portable, below `output_dir` and point
+   into the
    matching split's `documents/` directory.
 4. Every referenced document exists, has a supported format, is readable and
    matches its source byte-for-byte by SHA-256.

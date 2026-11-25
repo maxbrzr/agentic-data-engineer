@@ -1,0 +1,168 @@
+---
+name: multimodal
+description: Datasets where one observation combines model inputs from two or more modalities, e.g. an image plus tabular attributes or measurements, an image plus sensor time series, or audio plus tabular measurements. Covers modality coverage analysis, the decision whether a sparsely available modality is worth including or whether to fall back to one modality, the joint one-row-per-observation schema, per-modality export and validation.
+---
+
+# Multimodal skill
+
+Use this skill when the documented task needs model inputs from two or more
+modalities for the same observation, for example a product image together with
+tabular measurements, or a camera image together with the force/torque series of
+the same attempt. Descriptive metadata that is not a model input (IDs, file
+properties, acquisition notes) does not make a dataset multimodal; use the
+single-modality skill then.
+
+This skill governs how modalities are combined. For the rules of each included
+modality (formats, inspection, cleaning, task schemas, export layout,
+validators), also load the skill of that modality (`tabular`, `image`, `audio`,
+`document`) as described in the system prompt. Where this skill and a component
+skill disagree, this skill takes precedence for the combination; the component
+skill applies to everything that concerns its own modality only.
+
+## Outputs
+
+`parser.py`, `train.csv`, `test.csv`, `report.md` and the selected model-input
+files and required annotation assets of every included modality under `train/`
+and `test/`.
+
+## Modality inventory and coverage
+
+Before designing the schema, inventory every modality with bounded inspection
+and measure how they relate:
+
+- The observation grain shared by the modalities: what one observation is in
+  the documented task (an attempt, a product, a recording, a patient visit) and
+  which keys identify it in every modality.
+- How each modality links to that observation: explicit IDs, documented file
+  stems, relative paths, capture keys or timestamps. Never link by directory
+  order, sorted lists or row position. Validate the cardinality of each link
+  (one image per observation, several views, one series file, many rows).
+- Coverage per modality: the number and share of observations that have a usable
+  instance of the modality, overall and per target class, per relevant group
+  (subject, machine, slot, session, site) and per official partition.
+- Whether availability depends on the target or on a group: for example images
+  that exist mostly for failures, or sensors that were only installed on some
+  machines. Such dependence biases a complete-case population and can let the
+  mere presence of a modality reveal the target.
+- Alignment of modalities in time where relevant: clocks, sampling rates and the
+  documented relationship between, for example, a frame and a sensor window.
+
+## Decide which modalities to include
+
+Compare at least these designs with concrete numbers:
+
+1. **All relevant modalities, complete cases:** only observations that have
+   every included modality.
+2. **Each single modality alone, on its own full population**, in particular the
+   modality with the highest coverage.
+3. **Intermediate combinations** when more than two modalities exist.
+
+For each design report the observation count and the loss against the largest
+population, the classes or target range that remain, the groups that remain, the
+resulting test size and coverage, and the expected information the extra modality
+adds for the documented task.
+
+Include a sparsely available modality only when the documented task needs it or
+its expected information gain outweighs the loss. Prefer the larger population
+without it when the loss is large, when classes, target ranges or protected groups
+disappear or become too small for a leakage-safe split with required coverage, or
+when availability depends on the target. Never decide by convenience, speed or
+which design makes validation easiest. Record the comparison table and the
+decision in `report.md` (section `Modality selection`) and repeat it in the
+completion response. If the decision is a single modality, follow that modality's
+skill alone for the remaining run and state this in `Modality and skill`.
+
+Observations lacking an included modality are ineligible under the skeleton's
+*Missing values* rules; never fill a missing modality with placeholder files,
+blank images, zero series or copies from other observations.
+
+## Observation grain and alignment
+
+- One row per observation; all its modalities stay in that row.
+- Several files of one modality for one observation (views, frames) stay
+  together in that modality's reference column as an ordered list with a
+  documented order.
+- **Sensor and other time-series data** follow the `tabular` skill's time-series
+  rules: one row per aligned time point within a recording (attempt, session,
+  run), one column per sensor channel, a timestamp column, raw measured values,
+  exact joins first and bounded nearest-time joins otherwise, no interpolation,
+  no averaging and no window statistics. Series files are read into these
+  columns, not copied.
+- **Recording-level files with time series:** a file that belongs to the whole
+  recording rather than to one time point (e.g. one image per insertion attempt)
+  is referenced in every row of that recording, so the same path repeats across
+  those rows. When a file belongs to a specific time point (e.g. a video frame
+  with a capture time), attach it only to the time point it matches under the
+  bounded nearest-time rules; rows without a matching file are incomplete.
+- Report alignment boundaries, tolerances and time offsets.
+- Tabular model-input columns follow the `tabular` skill's fixed preprocessing in
+  `parse()`.
+
+## File references
+
+- Every file-based modality gets exactly one reference column named
+  `<modality>_file_name`: `image_file_name`, `audio_file_name` or
+  `document_file_name`, each holding a scalar path or an ordered list.
+- Tabular and time-series model inputs are ordinary columns.
+- Do not add further path, basename, stem or provenance columns; document the
+  mapping of every reference column in `report.md`.
+
+## Export layout
+
+Copy every referenced file byte-for-byte with its source suffix into the
+directory of its modality inside its observation's split:
+
+| Modality | Directory |
+| --- | --- |
+| Images | `<split>/images/` |
+| Audio or existing Mel matrices | `<split>/audio/` or `<split>/features/` |
+| Documents | `<split>/documents/` |
+| Masks and other annotations | `<split>/masks/`, `<split>/annotations/` |
+
+Copy a file referenced by several rows once. Never place files of different
+modalities in the same directory. Do not resize, re-encode, resample or convert
+any model-input file.
+
+## Split specifics
+
+- Split by the entity that links the modalities (subject, machine, session, slot,
+  recording, product). All modalities of one observation and all observations
+  that share a source recording, a near-identical frame sequence or a group stay
+  in the same split. With time series, all time points of a recording and every
+  row that references the same file stay in the same split.
+- Check leakage across modalities: identifiers, paths, file names, timestamps or
+  tabular fields that encode the target, and recording or batch effects shared by
+  train and test.
+- The split is computed on the population of the chosen design; a design change
+  requires recomputing the split.
+
+## Data augmentation
+
+There is no multimodal augmentation skill yet. Export originals only, even if the
+system prompt enables augmentation. Never create `augmentation.csv`, an
+augmentation preview or derived files to satisfy an augmentation requirement. State
+in `report.md` and the completion response that augmentation is unavailable for
+multimodal observations.
+
+## Validation
+
+- Run `test_image_validation` with `file_column="image_file_name"` and
+  `allow_repeated_files=True`, so that a recording-level image may repeat across
+  the rows of its recording; all other image checks stay active.
+- For every other `<modality>_file_name` column, run that modality's validator
+  with the matching `file_column` where one exists (e.g. `test_audio_validation`
+  with `file_column="audio_file_name"`); otherwise build an in-memory file-level
+  view with each referenced path once and run the equivalent checks yourself:
+  non-empty splits, safe POSIX paths inside the matching split directory, exact
+  directory coverage, readable files with the expected format, source hashes,
+  and duplicates within and across splits. Never write the flattened view.
+- Run the tabular validator on a projection of the tabular and time-series model
+  inputs, the split-driving target and the required key, group and time columns,
+  as described in the `tabular` skill; exclude reference columns from the numeric
+  checks and pass the recording as a group column.
+- Verify that every observation has every included modality, that all
+  modalities of an observation sit in the same split, and that the links between
+  modalities match the source keys.
+
+In `report.md` additionally cover the modality coverage, the design comparison,
+the reference columns and their directories, and the alignment of the modalities.
