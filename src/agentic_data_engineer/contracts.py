@@ -15,6 +15,8 @@ AGENT_REPORT_NAME = "report.md"
 # Only with --augment: augment(split_dir), built from ade_augment.
 AUGMENT_FILENAME = "augment.py"
 AUGMENTATION_AUDIT_NAME = "augmentation.csv"
+# The agent's declaration of the validator calls the host replays after the run.
+VALIDATION_PLAN_NAME = "validation.json"
 
 OUTPUT_FORMATS = ("csv", "parquet")
 
@@ -121,6 +123,32 @@ class AgentHarness(Protocol):
     def name(self) -> str: ...
 
     def run(self, request: AgentRequest, model: ModelConfig) -> AgentRunResult: ...
+
+    def resume(
+        self,
+        request: AgentRequest,
+        model: ModelConfig,
+        previous: AgentRunResult,
+        message: str,
+    ) -> AgentRunResult:
+        """Continue the same session with ``message`` (host feedback)."""
+        ...
+
+
+@runtime_checkable
+class CheckRunner(Protocol):
+    """Port that runs one validation tool (the MCP tools the agent also uses)."""
+
+    @property
+    def name(self) -> str: ...
+
+    def call(self, tool: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Return the tool result (``ok``, ``problems``, ...); raise ``CheckError`` on tool errors."""
+        ...
+
+
+class CheckError(RuntimeError):
+    """A validation tool could not run (bad arguments, unreachable server, ...)."""
 
 
 @dataclass(frozen=True, slots=True)

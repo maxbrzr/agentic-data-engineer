@@ -34,6 +34,8 @@ class PipelineConfig:
     force_download: bool = False
     data_augmentation: bool = False
     output_format: str = "csv"
+    # How often failing host checks are handed back to the agent's session.
+    feedback_rounds: int = 2
 
     def __post_init__(self) -> None:
         split_file_names(self.output_format)  # rejects unknown formats

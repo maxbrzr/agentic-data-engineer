@@ -429,3 +429,35 @@ class PiDataMountTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "not inside"):
                 harness._mounted_data_dir_name(root / "elsewhere")
+
+
+class PiResumeTests(unittest.TestCase):
+    _request = PiHarnessTests._request
+
+    def test_resume_continues_the_session_with_feedback(self):
+        documents = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            request = self._request(root)
+
+            def runner(command, **kwargs):
+                documents.append(json.loads(Path(command[-1]).read_text(encoding="utf-8")))
+                for name in ("processor.py", "train.csv", "test.csv"):
+                    (request.output_dir / name).write_text("ok\n", encoding="utf-8")
+                events = json.dumps({"type": "session", "id": "pi-session"})
+                return SimpleNamespace(returncode=0, stdout=events, stderr="")
+
+            harness = PiHarness(PiSettings(project_root=root), command_runner=runner)
+            model = ModelConfig("provider-a", "model-a")
+            first = harness.run(request, model)
+            (request.output_dir / "agent.log").write_text("first round\n", encoding="utf-8")
+            second = harness.resume(request, model, first, "Fix: train has NaN")
+
+            self.assertEqual(2, len(documents))
+            self.assertFalse(documents[0]["continue_session"])
+            self.assertTrue(documents[1]["continue_session"])
+            self.assertEqual("Fix: train has NaN", documents[1]["task_prompt"])
+            self.assertEqual(first.run_id, second.run_id)
+            log = (request.output_dir / "agent.log").read_text(encoding="utf-8")
+            self.assertTrue(log.startswith("first round\n"))
+            self.assertIn("resuming the session with feedback", log)

@@ -70,8 +70,8 @@ Procedure:
 
 # Output scope
 
-Create only `processor.py`, `train.{{OUTPUT_FORMAT}}`, `test.{{OUTPUT_FORMAT}}` and
-`report.md`, plus the
+Create only `processor.py`, `train.{{OUTPUT_FORMAT}}`, `test.{{OUTPUT_FORMAT}}`,
+`report.md` and `validation.json`, plus the
 model-input and required annotation assets defined by the selected skill. When
 augmentation is enabled, also create only the additional artifacts named by the
 loaded augmentation skill. A direct user request may extend this list; convenience or
@@ -479,12 +479,44 @@ Run the validators and checks named by the selected skill. In addition, always:
   After your run, the host copies the dataset next to `processor.py`, runs
   `process()` (and `augment()`, if enabled) again in an isolated container and
   rejects the run unless the manifests are byte-identical.
-- If a tool named `check_split_manifests` is available (in OpenCode:
-  `ade-tools_check_split_manifests`), call it with your output directory after
-  exporting the manifests, and again after every fix, until it reports
-  `"ok": true`. It runs outside your environment on the exported files.
+- Call the validation tool `check_split_manifests` (OpenCode:
+  `ade-tools_check_split_manifests`; Pi: `check_split_manifests`) with your
+  output directory after exporting the manifests, and again after every fix,
+  until it reports `"ok": true`. It runs outside your environment on the
+  exported files. The modality skill names its own validator tool.
 
 If validation fails, fix the processor and rerun. Never weaken or bypass checks.
+
+### Declare your checks in `validation.json`
+
+Write `output_dir/validation.json` listing the validator calls you ran, with
+the exact arguments that passed, and the selected modality:
+
+```json
+{
+  "modality": "tabular",
+  "checks": [
+    {"tool": "validate_tabular",
+     "arguments": {"target_col": "failure", "task_type": "classification",
+                   "key_columns": ["machine_id", "t"]}}
+  ]
+}
+```
+
+- `modality`: `tabular`, `image`, `audio`, `document` or `multimodal`.
+- `tool`: one of `check_split_manifests`, `validate_tabular`,
+  `validate_image`, `validate_audio`, `validate_augmentation`, without the
+  OpenCode prefix. Leave out `run_dir`; the host fills it in.
+- Required: the modality's validator (`validate_tabular`, `validate_image` or
+  `validate_audio`; for `multimodal` the validator of every included modality),
+  and `validate_augmentation` when augmentation is enabled.
+
+After you report completion, the host runs these calls again, plus
+`check_split_manifests`, the `augment.py` check and the isolated
+`process()`/`augment()` re-run. If anything fails, it sends you the problems in
+this same session; fix them, update `report.md` and `validation.json`, and
+finish again. A missing or incomplete `validation.json` also counts as a failed
+check.
 
 ## 9. Report and completion response
 
@@ -504,7 +536,7 @@ If validation fails, fix the processor and rerun. Never weaken or bypass checks.
   remaining assumptions, limitations and artifact paths.
 
 Claim success only after `processor.py`, `train.{{OUTPUT_FORMAT}}`,
-`test.{{OUTPUT_FORMAT}}` and `report.md`
+`test.{{OUTPUT_FORMAT}}`, `report.md` and `validation.json`
 exist, `process()` reproduces the exported manifests, and every applicable check
 of this skeleton and the selected skill passes.
 State that the host still generates and validates `croissant.json`.

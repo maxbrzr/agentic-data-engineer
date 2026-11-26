@@ -99,16 +99,44 @@ class PiHarness:
         if not launcher.is_file():
             raise RuntimeError(f"Pi container launcher does not exist: {launcher}")
         self._require_provider_environment(model.provider_id)
+        return self._drive(launcher, request, model, request.task_prompt, resume_from=None)
 
+    def resume(
+        self,
+        request: AgentRequest,
+        model: ModelConfig,
+        previous: AgentRunResult,
+        message: str,
+    ) -> AgentRunResult:
+        """Continue the stored Pi session with ``message`` (host feedback)."""
+        launcher = self.settings.project_root / "scripts" / "pi"
+        self._require_provider_environment(model.provider_id)
+        return self._drive(launcher, request, model, message, resume_from=previous)
+
+    def _drive(
+        self,
+        launcher: Path,
+        request: AgentRequest,
+        model: ModelConfig,
+        first_prompt: str,
+        *,
+        resume_from: AgentRunResult | None,
+    ) -> AgentRunResult:
         session_dir = request.output_dir / ".pi-sessions"
+        log_path = request.output_dir / AGENT_LOG_NAME
         event_chunks: list[str] = []
         run_id: str | None = None
         message_id: str | None = None
+        if resume_from is not None:
+            previous_log = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
+            event_chunks.append(previous_log + "\n[harness] Host checks failed; resuming the session with feedback.\n")
+            run_id = resume_from.run_id
+            message_id = resume_from.message_id
         missing = self._missing_outputs(request)
 
         for continuation in range(self.settings.max_continuations + 1):
             prompt = (
-                request.task_prompt
+                first_prompt
                 if continuation == 0
                 else self._continuation_prompt(request.output_dir, missing)
             )
@@ -122,7 +150,7 @@ class PiHarness:
                         "system_prompt": request.system_prompt,
                         "task_prompt": prompt,
                         "session_dir": str(session_dir),
-                        "continue_session": continuation > 0,
+                        "continue_session": continuation > 0 or resume_from is not None,
                     }
                 ),
                 encoding="utf-8",

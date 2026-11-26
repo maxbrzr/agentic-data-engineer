@@ -36,6 +36,7 @@ class CliTests(unittest.TestCase):
         stderr = io.StringIO()
         with (
             mock.patch.object(cli, "DataEngineeringPipeline", FakePipeline),
+            mock.patch.object(cli.McpCheckRunner, "available", return_value=True),
             mock.patch(
                 "agentic_data_engineer.agent.opencode_sandbox.OpencodeSandboxManager",
                 return_value=sandbox,
@@ -69,3 +70,14 @@ class CliTests(unittest.TestCase):
         )
         # The OpenCode harness starts the sandbox per run directory, not the CLI.
         sandbox.ensure.assert_not_called()
+
+    def test_unreachable_mcp_server_is_a_clear_error(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(cli.McpCheckRunner, "available", return_value=False),
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit),
+        ):
+            cli.main(["--example", "machine-failure"])
+        self.assertIn("./scripts/mcp start", stderr.getvalue())
+

@@ -225,7 +225,12 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("raw data mount is writable", entrypoint)
         self.assertIn("output mount is not writable", entrypoint)
         self.assertIn("request file is outside", entrypoint)
-        self.assertIn('"read,bash,edit,write,grep,find,ls"', runner)
+        self.assertIn('"read,bash,edit,write,grep,find,ls," + ",".join(ADE_TOOLS)', runner)
+        # Only the explicit ade-tools extension loads; no discovery.
+        self.assertIn('"--no-extensions"', runner)
+        self.assertIn('"/etc/pi/extensions/ade-tools.ts"', runner)
+        compose = (ROOT / "compose.pi.yml").read_text(encoding="utf-8")
+        self.assertIn("- ade-mcp", compose)
         self.assertIn("stdin=subprocess.DEVNULL", runner)
         self.assertIn(
             'source: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"',

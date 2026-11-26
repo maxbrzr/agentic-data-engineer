@@ -16,6 +16,7 @@ from .augmentation_output import (
     augmentation_audit_error,
 )
 from .config import PipelineConfig
+from .host_checks import run_host_checks
 from .contracts import (
     AGENT_LOG_NAME,
     AGENT_REPORT_NAME,
@@ -23,6 +24,8 @@ from .contracts import (
     AUGMENT_FILENAME,
     AUGMENTATION_AUDIT_NAME,
     PROCESSOR_FILENAME,
+    VALIDATION_PLAN_NAME,
+    CheckRunner,
     AgentHarness,
     AgentRequest,
     DatasetMetadataGenerator,
@@ -64,12 +67,16 @@ class DataEngineeringPipeline:
         metadata_generator: DatasetMetadataGenerator,
         processor_checker: ProcessorChecker,
         config: PipelineConfig,
+        check_runner: CheckRunner | None = None,
     ) -> None:
         self.retriever = retriever
         self.harness = harness
         self.metadata_generator = metadata_generator
         self.processor_checker = processor_checker
         self.config = config
+        # Replays the agent's validation tools after the run; None skips that
+        # part (the output, augment.py and processor checks still run).
+        self.check_runner = check_runner
 
     def run(self, example_key: str, *, force_download: bool | None = None) -> PipelineRunResult:
         return self.run_spec(
@@ -125,12 +132,23 @@ class DataEngineeringPipeline:
             ),
         )
         agent_result = self.harness.run(request, self.config.model)
-        self._require_agent_outputs(
-            output_dir,
-            agent_result.run_id,
-            data_augmentation=self.config.data_augmentation,
-            required_outputs=request.required_outputs,
-        )
+        # The host re-runs every check after the agent reports completion and
+        # hands failures back to the same session, up to feedback_rounds times.
+        rounds: list[dict] = []
+        rounds_allowed = self.config.feedback_rounds
+        for round_index in range(rounds_allowed + 1):
+            problems, record, package = self._host_checks(request, agent_result)
+            rounds.append({"round": round_index, "run_id": agent_result.run_id, **record, "problems": problems})
+            if not problems:
+                break
+            if round_index == rounds_allowed:
+                raise ValueError(
+                    f"Agent run {agent_result.run_id!r} still fails host checks after "
+                    f"{rounds_allowed} feedback round(s): " + " | ".join(problems)
+                )
+            agent_result = self.harness.resume(
+                request, self.config.model, agent_result, self._feedback_prompt(problems, output_dir)
+            )
         scratch = self.move_scratch_files(output_dir, output_format=output_format)
         metadata_result = self.metadata_generator.generate(retrieved, output_dir)
         # The raw files are recorded where they are, not copied: the package
@@ -140,26 +158,12 @@ class DataEngineeringPipeline:
             record_url=retrieved.spec.url,
             workspace_root=self.config.workspace_root,
         )
-        augmentation = self.config.data_augmentation
-        package = self.build_dataset_package(
-            output_dir, retrieved.spec, retrieved.data_dir, augmentation=augmentation
-        )
-        # Fails the run unless process() (and augment()) reproduce the exports.
-        expected = list(split_file_names(output_format))
-        if augmentation:
-            # The audit holds the hash of every augmented asset.
-            expected += [augmented_train_name(output_format), AUGMENTATION_AUDIT_NAME]
-        check = self.processor_checker.check(
-            output_dir / SOURCE_DATA_DIR_NAME,
-            {name: output_dir / name for name in expected},
-            raw_dir=retrieved.data_dir,
-        )
-        package["processor_check"] = {
-            "checker": check.checker,
-            "reproduced": sorted(check.sha256),
-            "runtime": check.runtime,
-        }
         source_data["dataset_package"] = package
+        source_data["host_validation"] = {
+            "check_runner": self.check_runner.name if self.check_runner else None,
+            "feedback_rounds": len(rounds) - 1,
+            "rounds": rounds,
+        }
         self._write_provenance(
             provenance_path,
             retrieved,
@@ -189,6 +193,71 @@ class DataEngineeringPipeline:
         return tuple(
             self.run(key, force_download=force_download)
             for key in keys
+        )
+
+    def _host_checks(self, request: AgentRequest, agent_result) -> tuple[list[str], dict, dict | None]:
+        """
+        Everything the host verifies after the agent says it is done.
+
+        Order: required outputs and static checks; the agent's declared
+        validator calls replayed through the check runner; then (only if all
+        passed) packaging and the isolated processor check. Returns
+        (problems, record for provenance, package description).
+        """
+        output_dir = request.output_dir
+        output_format = self.config.output_format
+        augmentation = self.config.data_augmentation
+        record: dict = {}
+        problems = self._agent_output_problems(
+            output_dir,
+            data_augmentation=augmentation,
+            required_outputs=request.required_outputs,
+        )
+        if self.check_runner is not None:
+            check_problems, checks = run_host_checks(
+                self.check_runner, output_dir, augmentation=augmentation
+            )
+            problems += check_problems
+            record["checks"] = checks
+        if problems:
+            return problems, record, None
+
+        retrieved = request.dataset
+        package = self.build_dataset_package(
+            output_dir, retrieved.spec, retrieved.data_dir, augmentation=augmentation
+        )
+        # process() (and augment()) must reproduce the exports byte for byte.
+        expected = list(split_file_names(output_format))
+        if augmentation:
+            # The audit holds the hash of every augmented asset.
+            expected += [augmented_train_name(output_format), AUGMENTATION_AUDIT_NAME]
+        try:
+            check = self.processor_checker.check(
+                output_dir / SOURCE_DATA_DIR_NAME,
+                {name: output_dir / name for name in expected},
+                raw_dir=retrieved.data_dir,
+            )
+        except ValueError as exc:
+            record["processor_check"] = {"ok": False, "problem": str(exc)}
+            return [f"processor check: {exc}"], record, None
+        package["processor_check"] = {
+            "checker": check.checker,
+            "reproduced": sorted(check.sha256),
+            "runtime": check.runtime,
+        }
+        record["processor_check"] = {"ok": True}
+        return [], record, package
+
+    @staticmethod
+    def _feedback_prompt(problems: list[str], output_dir: Path) -> str:
+        listed = "\n".join(f"- {problem}" for problem in problems)
+        return (
+            "You reported completion, but the host re-ran the checks on "
+            f"{output_dir} and found these problems:\n{listed}\n\n"
+            "Resume from the work already done; do not restart exploration. Fix "
+            "the causes in processor.py (and augment.py), re-export, rerun the "
+            f"affected validations, update {AGENT_REPORT_NAME} and "
+            f"{VALIDATION_PLAN_NAME}, and finish again only when every check passes."
         )
 
     @staticmethod
@@ -235,32 +304,43 @@ class DataEngineeringPipeline:
         required_outputs: tuple[str, ...] = (PROCESSOR_FILENAME, "train.csv", "test.csv"),
     ) -> None:
         """Reject harness completion unless required artifacts reached the host."""
+        problems = DataEngineeringPipeline._agent_output_problems(
+            output_dir, data_augmentation=data_augmentation, required_outputs=required_outputs
+        )
+        if problems:
+            raise ValueError(f"Agent run {run_id!r}: " + "; ".join(problems))
+
+    @staticmethod
+    def _agent_output_problems(
+        output_dir,
+        *,
+        data_augmentation: bool = False,
+        required_outputs: tuple[str, ...] = (PROCESSOR_FILENAME, "train.csv", "test.csv"),
+    ) -> list[str]:
         missing = [
             name
             for name in required_outputs
             if not (output_dir / name).is_file()
         ]
         if missing:
-            raise ValueError(
-                f"Agent run {run_id!r} reported completion, but required host "
-                f"artifacts are missing from {output_dir}: {missing}."
-            )
+            return [f"required host artifacts are missing from {output_dir}: {missing}"]
+        problems = []
         if not DataEngineeringPipeline._defines_process(output_dir / PROCESSOR_FILENAME):
-            raise ValueError(
-                f"Agent run {run_id!r} reported completion, but processor.py does not "
-                "define the module-level process(data_dir, output_dir) function "
-                "required by dcat-ap-hub."
+            problems.append(
+                "processor.py does not define the module-level process(data_dir, "
+                "output_dir) function required by dcat-ap-hub"
             )
         if data_augmentation:
             error = augmentation_audit_error(output_dir)
             if error:
-                raise ValueError(f"Augmentation is enabled, but {error}.")
-            problems = check_augment_script(output_dir / AUGMENT_FILENAME)
-            if problems:
-                raise ValueError(
-                    f"Agent run {run_id!r}: {AUGMENT_FILENAME} may only use the "
-                    "ade_augment library: " + "; ".join(problems)
+                problems.append(f"augmentation is enabled, but {error}")
+            script_problems = check_augment_script(output_dir / AUGMENT_FILENAME)
+            if script_problems:
+                problems.append(
+                    f"{AUGMENT_FILENAME} may only use the ade_augment library: "
+                    + "; ".join(script_problems)
                 )
+        return problems
 
     @staticmethod
     def _defines_process(processor_path: Path) -> bool:
@@ -291,6 +371,7 @@ class DataEngineeringPipeline:
             augmented_train_name(output_format),
             *SPLIT_ASSET_DIRS,
             AGENT_REPORT_NAME,
+            VALIDATION_PLAN_NAME,
             AUGMENTATION_AUDIT_NAME,
             AUGMENTATION_PREVIEW_NAME,
             AGENT_LOG_NAME,

@@ -75,6 +75,11 @@ class FakeHarness:
             artifacts=(artifact, train, test),
         )
 
+    def resume(self, request, model, previous, message):
+        """Host feedback; the fake agent changes nothing unless a subclass does."""
+        self.feedback = getattr(self, "feedback", []) + [message]
+        return previous
+
 
 class FakeMetadataGenerator:
     def __init__(self):
@@ -648,6 +653,107 @@ class PipelineArchitectureTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "augment.py"):
                 pipeline.run_spec(TCM_SPEC)
 
+    def _pipeline(self, root, harness, *, check_runner=None, rounds=2, augmentation=False):
+        prompt = root / "agent.md"
+        prompt.write_text("System prompt", encoding="utf-8")
+        (root / "augmentation.md").write_text("Augment.", encoding="utf-8")
+        return DataEngineeringPipeline(
+            retriever=FakeRetriever(),
+            harness=harness,
+            metadata_generator=FakeMetadataGenerator(),
+            processor_checker=FakeProcessorChecker(),
+            config=PipelineConfig(
+                workspace_root=root,
+                prompt_path=prompt,
+                model=ModelConfig("provider", "model"),
+                data_augmentation=augmentation,
+                feedback_rounds=rounds,
+            ),
+            check_runner=check_runner,
+        )
+
+    def test_failed_host_checks_are_handed_back_until_fixed(self):
+        class FakeRunner:
+            name = "fake-mcp"
+
+            def __init__(self):
+                self.calls = []
+
+            def call(self, tool, arguments):
+                self.calls.append((tool, dict(arguments)))
+                text = (Path(arguments["run_dir"]) / "train.csv").read_text()
+                if tool == "validate_tabular" and "nan" in text:
+                    return {"ok": False, "problems": ["train has NaN"]}
+                return {"ok": True, "problems": []}
+
+        class FixingHarness(FakeHarness):
+            def run(self, request, model):
+                result = super().run(request, model)
+                (request.output_dir / "train.csv").write_text("feature,target\nnan,0\n")
+                (request.output_dir / "validation.json").write_text(json.dumps({
+                    "modality": "tabular",
+                    "checks": [{"tool": "validate_tabular",
+                                "arguments": {"target_col": "target", "task_type": "classification"}}],
+                }))
+                return result
+
+            def resume(self, request, model, previous, message):
+                super().resume(request, model, previous, message)
+                (request.output_dir / "train.csv").write_text("feature,target\n1,0\n")
+                return previous
+
+        runner = FakeRunner()
+        harness = FixingHarness()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            result = self._pipeline(root, harness, check_runner=runner).run_spec(TCM_SPEC)
+
+            self.assertEqual(1, len(harness.feedback))
+            self.assertIn("validate_tabular: train has NaN", harness.feedback[0])
+            provenance = json.loads(result.provenance_path.read_text(encoding="utf-8"))
+            validation = provenance["source_data"]["host_validation"]
+            self.assertEqual(1, validation["feedback_rounds"])
+            self.assertEqual("fake-mcp", validation["check_runner"])
+            self.assertEqual([], validation["rounds"][-1]["problems"])
+            # run_dir is always set by the host; check_split_manifests always runs.
+            self.assertEqual(
+                ["check_split_manifests", "validate_tabular"] * 2,
+                [tool for tool, _ in runner.calls],
+            )
+            self.assertTrue(all(args["run_dir"] == str(result.provenance_path.parent) for _, args in runner.calls))
+            self.assertTrue((result.provenance_path.parent / "validation.json").is_file())
+
+    def test_missing_validation_plan_fails_after_feedback_rounds(self):
+        class OkRunner:
+            name = "ok"
+
+            def call(self, tool, arguments):
+                return {"ok": True, "problems": []}
+
+        harness = FakeHarness()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pipeline = self._pipeline(Path(temp_dir).resolve(), harness, check_runner=OkRunner(), rounds=1)
+            with self.assertRaisesRegex(ValueError, "after 1 feedback round.*validation.json is missing"):
+                pipeline.run_spec(TCM_SPEC)
+            self.assertEqual(1, len(harness.feedback))
+
+    def test_failed_processor_check_is_handed_back(self):
+        class FlakyChecker(FakeProcessorChecker):
+            def check(self, package_dir, expected, *, raw_dir=None):
+                if not self.calls:
+                    self.calls.append("failed")
+                    raise ValueError("processor.py does not reproduce the exported train.csv")
+                return super().check(package_dir, expected, raw_dir=raw_dir)
+
+        harness = FakeHarness()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pipeline = self._pipeline(Path(temp_dir).resolve(), harness)
+            pipeline.processor_checker = FlakyChecker()
+            result = pipeline.run_spec(TCM_SPEC)
+            self.assertIn("processor check: processor.py does not reproduce", harness.feedback[0])
+            provenance = json.loads(result.provenance_path.read_text(encoding="utf-8"))
+            self.assertIsNone(provenance["source_data"]["host_validation"]["check_runner"])
+
     def test_retriever_downloads_from_packaged_metadata_and_reuses_it(self):
         calls = []
 
@@ -812,6 +918,9 @@ class PipelineArchitectureTests(unittest.TestCase):
                     output_dir=request.output_dir,
                 )
 
+            def resume(self, request, model, previous, message):
+                return previous
+
         retriever = FakeRetriever()
         metadata_generator = FakeMetadataGenerator()
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -870,6 +979,49 @@ class PipelineArchitectureTests(unittest.TestCase):
 
 
 class OpencodeAdapterTests(unittest.TestCase):
+    def test_adapter_resume_reuses_the_session(self):
+        chats = []
+        creates = []
+
+        class FakeSessionApi:
+            def create(self):
+                creates.append(True)
+                return SimpleNamespace(id="session-1")
+
+            def chat(self, session_id, **kwargs):
+                chats.append((session_id, kwargs["parts"][0]["text"]))
+                return SimpleNamespace(id=f"m{len(chats)}", **kwargs["extra_body"]["model"])
+
+            def messages(self, _session_id):
+                return []
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            (root / "data").mkdir()
+            output_dir = root / "output"
+            output_dir.mkdir()
+            for name in ("processor.py", "train.csv", "test.csv"):
+                (output_dir / name).write_text("x\n", encoding="utf-8")
+            spec = INDUSTRY5_SPEC
+            request = AgentRequest(
+                dataset=RetrievedDataset(spec, root / "data", spec.title),
+                output_dir=output_dir,
+                system_prompt="system",
+                task_prompt="task",
+            )
+            harness = OpencodeHarness(
+                OpencodeSettings(stream_events=False, require_sandbox_preflight=False),
+                client_factory=lambda **_k: SimpleNamespace(session=FakeSessionApi()),
+            )
+            model = ModelConfig("p", "m")
+            first = harness.run(request, model)
+            second = harness.resume(request, model, first, "Fix the NaN values")
+
+            self.assertEqual(1, len(creates))
+            self.assertEqual([("session-1", "task"), ("session-1", "Fix the NaN values")], chats)
+            self.assertEqual("session-1", second.run_id)
+            self.assertEqual("m2", second.message_id)
+
     def test_adapter_translates_neutral_request_and_model(self):
         created_clients = []
         artifact_dir = None

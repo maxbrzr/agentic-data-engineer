@@ -70,7 +70,9 @@ und `description` (was + wann). Neue Modalitäten zusätzlich in `system.md` unt
 - Die Datenvalidatoren liegen im MCP-Server (`mcp_server/`). Tabellen-, Bild- und
   Audio-Skills verwenden `validate_tabular`, `validate_image` und
   `validate_audio`; dafür muss der MCP-Server laufen (`./scripts/mcp start`).
-  Pi ist noch nicht angebunden. Der Host erzwingt diese Prüfungen nicht.
+  OpenCode ruft sie nativ auf, Pi über die Extension `docker/pi/extensions/ade-tools.ts`.
+  Der Agent listet seine Aufrufe in `validation.json`; der Host führt sie nach
+  dem Lauf erneut aus und gibt Fehler an die Agent-Session zurück.
 - Augmentierung ist Code: Der Agent schreibt `augment.py` (`augment(split_dir)`)
   ausschließlich mit der Bibliothek `ade_augment` (`src/ade_augment/`). Der Host
   prüft das statisch, packt `augment.py` und eine Kopie der Bibliothek in `data/`

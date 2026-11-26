@@ -254,8 +254,10 @@ uv run agentic-data-engineer \
 ```
 
 Pi starts a disposable container for each turn and stores its session in the
-run directory. Pi is not connected to the MCP validation server yet, so its
-agents cannot call the validation tools.
+run directory. Pi has no built-in MCP support, so the extension
+`docker/pi/extensions/ade-tools.ts` lists the MCP server's tools at startup and
+registers them as Pi tools with the same names (`check_split_manifests`,
+`validate_tabular`, ...).
 
 ## Optional data augmentation
 
@@ -373,6 +375,7 @@ output/<example>/runs/<timestamp>__<provider>__<model>__<run-id>/
 ├── test.csv / test.parquet
 ├── train/ test/           # copied images, audio or documents, if any
 ├── report.md              # written by the agent
+├── validation.json        # the agent's validator calls, replayed by the host
 ├── augment.py             # only with --augment
 ├── train_augmented.csv / .parquet  # only with --augment
 ├── augmentation.csv       # only with --augment
@@ -429,13 +432,25 @@ record's own URL.
 ## MCP validation server
 
 The dataset validators run in a separate, long-lived MCP server (`mcp_server/`).
-OpenCode agents call them as tools (`ade-tools_<tool>`), for example
-`check_split_manifests`, `validate_tabular` and `validate_augmentation`.
+Both harnesses call them while they work: OpenCode as `ade-tools_<tool>`, Pi
+through its `ade-tools` extension under the plain tool names
+(`check_split_manifests`, `validate_tabular`, `validate_image`,
+`validate_audio`, `validate_augmentation`).
+
+The host uses the same server after the agent reports completion. The agent
+declares the calls it ran in `validation.json` (modality plus tool and
+arguments). The host replays them, adds `check_split_manifests`, the
+`augment.py` check and the isolated `process()`/`augment()` re-run, and sends any
+failures back into the same agent session. This repeats up to
+`--feedback-rounds` times (default 2); after that the run fails with the
+remaining problems. Every round is recorded under
+`source_data.host_validation` in `provenance.json`.
 
 - Start it once with `./scripts/mcp start`; it keeps running and restarts with
   Docker (`./scripts/mcp stop` stops it, `./scripts/mcp status` shows it).
 - Run `./scripts/mcp start` again after changing `mcp_server/`, to rebuild it.
-- If it is not running, OpenCode still starts, but the validation tools are
-  missing.
+- The CLI refuses to start when the server is unreachable
+  (`--mcp-url`, default `http://127.0.0.1:8765/mcp`). `--no-host-validation`
+  skips only the replay of the agent's tool calls, for debugging.
 
 Details: [mcp_server/README.md](mcp_server/README.md).

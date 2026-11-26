@@ -74,7 +74,10 @@ is where we fix what does not fit yet before merging into `main`.
    `<run>/data/` holds only the new files (record, `processor.py`,
    `augment.py`, `ade_augment/`); provenance records the raw files in place;
    the processor check combines raw + package with hard links.
-4. **Pi and the MCP server.** Open, see the discussion of what breaks.
+4. ~~**Pi and the MCP server.**~~ **Done:** Pi reaches the MCP tools through
+   its `ade-tools` extension (Pi has no built-in MCP). The host replays the
+   agent's declared checks (`validation.json`) after every run and hands
+   failures back to the agent session (`--feedback-rounds`, default 2).
 5. ~~**Default model.**~~ **Decided:** `kit/kit.deepseek-v4-flash` for both
    harnesses; `--provider opencode` defaults to `mimo-v2.6-flash-free`.
 6. ~~**Pillow pin.**~~ Pinned to `pillow==12.3.0` (needed for byte-identical

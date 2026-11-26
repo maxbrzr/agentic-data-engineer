@@ -54,6 +54,10 @@ export DATA_DIR_NAME="$data_dir_name"
 export ADE_RUN_DIR="$run_dir"
 export PI_REQUEST_FILE="$request_file"
 
+# Shared network with the MCP server (see compose.mcp.yml).
+docker network inspect ade-mcp >/dev/null 2>&1 \
+    || docker network create ade-mcp >/dev/null
+
 exec docker compose --file "$compose_file" run \
     --build \
     --rm \

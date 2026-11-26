@@ -19,6 +19,7 @@ from .config import PipelineConfig
 from .contracts import OUTPUT_FORMATS
 from .metadata import CroissantBakerMetadataGenerator
 from .pipeline import DataEngineeringPipeline
+from .host_checks import DEFAULT_MCP_URL, McpCheckRunner
 from .processor_check import DockerProcessorChecker
 from .retrieval import (
     EXAMPLE_DATASETS,
@@ -191,6 +192,25 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--mcp-url",
+        default=os.getenv("ADE_MCP_URL", DEFAULT_MCP_URL),
+        help="MCP validation server the host uses to re-run the agent's checks.",
+    )
+    parser.add_argument(
+        "--no-host-validation",
+        action="store_true",
+        help=(
+            "Do not re-run the agent's validation tools on the host (for debugging "
+            "without the MCP server). Output, augment.py and processor checks still run."
+        ),
+    )
+    parser.add_argument(
+        "--feedback-rounds",
+        type=int,
+        default=int(os.getenv("ADE_FEEDBACK_ROUNDS", "2")),
+        help="How often failing host checks are handed back to the agent (default: 2).",
+    )
+    parser.add_argument(
         "--test",
         action="store_true",
         help="Print the composed system prompt before running the pipeline normally.",
@@ -310,7 +330,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         force_download=args.force_download,
         data_augmentation=args.augment,
         output_format=args.output_format,
+        feedback_rounds=args.feedback_rounds,
     )
+    if args.feedback_rounds < 0:
+        parser.error("--feedback-rounds must be 0 or more")
+    check_runner = None
+    if not args.no_host_validation:
+        check_runner = McpCheckRunner(args.mcp_url)
+        if not check_runner.available():
+            parser.error(
+                f"MCP validation server is not reachable at {args.mcp_url}; start it "
+                "with ./scripts/mcp start (or pass --no-host-validation)."
+            )
     try:
         system_prompt = config.load_system_prompt()
     except (FileNotFoundError, ValueError) as exc:
@@ -340,6 +371,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
         processor_checker=DockerProcessorChecker(workspace_root),
         config=config,
+        check_runner=check_runner,
     )
 
     failed: list[str] = []

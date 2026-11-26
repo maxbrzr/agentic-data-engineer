@@ -104,6 +104,29 @@ class OpencodeHarness:
             self._validate_sandbox(request, model)
         client = self._client_factory(base_url=self.settings.base_url)
         session = client.session.create()
+        return self._drive(client, str(session.id), request, model, request.task_prompt)
+
+    def resume(
+        self,
+        request: AgentRequest,
+        model: ModelConfig,
+        previous: AgentRunResult,
+        message: str,
+    ) -> AgentRunResult:
+        """Send ``message`` (host feedback) into the existing session and drive it again."""
+        if self.settings.require_sandbox_preflight:
+            self._validate_sandbox(request, model)
+        client = self._client_factory(base_url=self.settings.base_url)
+        return self._drive(client, previous.run_id, request, model, message)
+
+    def _drive(
+        self,
+        client: Any,
+        session_id: str,
+        request: AgentRequest,
+        model: ModelConfig,
+        first_prompt: str,
+    ) -> AgentRunResult:
         response: Any = None
         event_attempt = 0
         missing = self._missing_outputs(request)
@@ -111,7 +134,7 @@ class OpencodeHarness:
         try:
             for continuation in range(self.settings.max_continuations + 1):
                 prompt = (
-                    request.task_prompt
+                    first_prompt
                     if continuation == 0
                     else self._continuation_prompt(request.output_dir, missing)
                 )
@@ -120,7 +143,7 @@ class OpencodeHarness:
                     self.settings.max_provider_retries + 1
                 ):
                     watcher = self._start_watcher(
-                        session_id=session.id,
+                        session_id=session_id,
                         output_dir=request.output_dir,
                         append=event_attempt > 0,
                         attempt_label=(
@@ -133,7 +156,7 @@ class OpencodeHarness:
                     event_attempt += 1
                     try:
                         response = client.session.chat(
-                            session.id,
+                            session_id,
                             provider_id=model.provider_id,
                             model_id=model.model_id,
                             mode=self.settings.mode,
@@ -154,7 +177,7 @@ class OpencodeHarness:
                         )
                         provider_error = self._latest_provider_error(
                             client,
-                            session.id,
+                            session_id,
                         )
                         if provider_error:
                             raise _SessionProviderError(provider_error)
@@ -171,7 +194,7 @@ class OpencodeHarness:
                             )
                             self._append_log_note(
                                 request.output_dir,
-                                session.id,
+                                session_id,
                                 "Transient provider error; retrying in "
                                 f"{delay:g}s: {exc}",
                             )
@@ -188,19 +211,19 @@ class OpencodeHarness:
                 if continuation < self.settings.max_continuations:
                     self._append_log_note(
                         request.output_dir,
-                        session.id,
+                        session_id,
                         "Session became idle with missing artifacts; "
                         f"sending continuation {continuation + 1}/"
                         f"{self.settings.max_continuations}: {missing}",
                     )
         except Exception:
-            save_session_messages(client, session.id, request.output_dir)
+            save_session_messages(client, session_id, request.output_dir)
             raise
 
-        saved_paths = save_session_messages(client, session.id, request.output_dir)
+        saved_paths = save_session_messages(client, session_id, request.output_dir)
         if missing:
             raise ValueError(
-                f"OpenCode session {session.id!r} exhausted "
+                f"OpenCode session {session_id!r} exhausted "
                 f"{self.settings.max_continuations} continuation attempts; "
                 f"required host artifacts are still missing: {missing}."
             )
@@ -219,7 +242,7 @@ class OpencodeHarness:
         }
         return AgentRunResult(
             harness=self.name,
-            run_id=str(session.id),
+            run_id=str(session_id),
             message_id=str(self._response_field(
                 self._response_info(response), "id"
             ) or "") or None,

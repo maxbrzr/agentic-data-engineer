@@ -17,9 +17,15 @@ services:
       ADE_DATA_ROOT: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
       ADE_OUTPUT_DIR: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"
       PI_REQUEST_FILE: "${PI_REQUEST_FILE:?Set PI_REQUEST_FILE}"
+      # MCP validation server, used by /etc/pi/extensions/ade-tools.ts.
+      ADE_MCP_URL: http://mcp-server:8000/mcp
     env_file:
       - path: .env
         required: false
+    networks:
+      # default: provider access; ade-mcp: the MCP validation server.
+      - default
+      - ade-mcp
     volumes:
       - type: bind
         source: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
@@ -36,3 +42,8 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
+
+networks:
+  ade-mcp:
+    external: true
+    name: ade-mcp

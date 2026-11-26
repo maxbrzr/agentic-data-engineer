@@ -4,8 +4,11 @@ Long-lived MCP server for the agentic data engineer. It runs in its own Docker
 container and Compose project (`ade-mcp`), independent of the OpenCode/Pi agent
 containers: stopping or restarting an agent never stops this server.
 
-Status: OpenCode is connected; Pi is not. The host does not enforce the tool
-results; the agent calls the tools itself, as instructed by the prompt and skills.
+Status: OpenCode is connected natively (`ade-tools_<tool>`), Pi through the
+extension `docker/pi/extensions/ade-tools.ts` (plain tool names). After the
+agent finishes, the host replays the calls declared in `validation.json`
+against this server (`agentic_data_engineer.host_checks`) and hands failures
+back to the agent.
 
 ## Tools
 
