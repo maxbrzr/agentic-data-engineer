@@ -23,7 +23,7 @@ class SandboxConfigurationTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn("ARG OPENCODE_VERSION=1.18.9", dockerfile)
+        self.assertIn("ARG OPENCODE_VERSION=1.19.6", dockerfile)
         self.assertIn('"opencode-ai@${OPENCODE_VERSION}"', dockerfile)
         self.assertIn("-r /opt/agent-runtime-requirements.txt", dockerfile)
         self.assertNotIn("croissant-baker", dockerfile)

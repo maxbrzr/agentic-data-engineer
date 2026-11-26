@@ -305,9 +305,10 @@ Consequences for the project:
 - [x] Pi 1.6: `models.json` valid? → yes (schema checked)
 - [x] Pi 1.6 (phase 2): `mcp__ade_tools__*` needed in `--tools`? → yes (per CLI docs)
 - [x] OpenCode 1.19.6: `"share": "disabled"` still valid? → yes (`debug config`)
-- [ ] OpenCode 1.19.6: real `session.chat()` and event stream with the Python SDK
-- [ ] Pi 1.6.1: a real run reads the skill and `pi.py` processes the events without errors
-- [ ] Pi 1.6.1: the `ade-tools` extension still loads (or phase 2)
+- [x] OpenCode 1.19.6: real `session.chat()` and event stream with the Python SDK → work (live test 2026-11-26, including resume)
+- [x] Pi 1.6.1: `pi.py` processes the events and session files without errors → yes (live test, transcript complete)
+- [x] Pi 1.6.1: MCP → built-in MCP replaces the extension (phase 2 done)
+- [ ] Pi 1.6.1 / OpenCode 1.19.6: a full pipeline run on a real dataset
 
 ## Sources
 

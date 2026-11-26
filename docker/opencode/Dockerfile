@@ -1,6 +1,6 @@
 FROM node:22-trixie-slim
 
-ARG OPENCODE_VERSION=1.18.9
+ARG OPENCODE_VERSION=1.19.6
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \

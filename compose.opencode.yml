@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: docker/opencode/Dockerfile
       args:
-        OPENCODE_VERSION: "${OPENCODE_VERSION:-1.18.9}"
+        OPENCODE_VERSION: "${OPENCODE_VERSION:-1.19.6}"
     init: true
     user: "${ADE_UID:-1000}:${ADE_GID:-1000}"
     working_dir: "${ADE_ROOT:?Set ADE_ROOT to the absolute repository path}"
