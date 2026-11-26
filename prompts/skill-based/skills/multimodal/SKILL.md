@@ -146,20 +146,20 @@ multimodal observations.
 
 ## Validation
 
-- Run `test_image_validation` with `file_column="image_file_name"` and
+- For scalar image references, call the MCP tool `validate_image` with
+  `run_dir=output_dir`, `file_column="image_file_name"` and
   `allow_repeated_files=True`, so that a recording-level image may repeat across
   the rows of its recording; all other image checks stay active.
 - For every other `<modality>_file_name` column, run that modality's validator
-  with the matching `file_column` where one exists (e.g. `test_audio_validation`
-  with `file_column="audio_file_name"`); otherwise build an in-memory file-level
+  with the matching `file_column` where one exists (e.g. `validate_audio`
+  with `run_dir=output_dir` and `file_column="audio_file_name"`); otherwise build an in-memory file-level
   view with each referenced path once and run the equivalent checks yourself:
   non-empty splits, safe POSIX paths inside the matching split directory, exact
   directory coverage, readable files with the expected format, source hashes,
   and duplicates within and across splits. Never write the flattened view.
-- Run the tabular validator on a projection of the tabular and time-series model
-  inputs, the split-driving target and the required key, group and time columns,
-  as described in the `tabular` skill; exclude reference columns from the numeric
-  checks and pass the recording as a group column.
+- Call the MCP tool `validate_tabular` on the exported manifests as described in
+  the `tabular` skill; pass the `<modality>_file_name` reference columns in
+  `exclude_from_numeric` and the recording as a group column.
 - Verify that every observation has every included modality, that all
   modalities of an observation sit in the same split, and that the links between
   modalities match the source keys.

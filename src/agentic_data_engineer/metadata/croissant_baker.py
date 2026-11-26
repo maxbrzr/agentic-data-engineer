@@ -12,7 +12,7 @@ from ..contracts import (
     MetadataGenerationResult,
     RetrievedDataset,
 )
-from ..validation import test_croissant_all
+from .validation import test_croissant_all
 
 BakerFactory = Callable[..., Any]
 CroissantValidator = Callable[[str | Path], None]

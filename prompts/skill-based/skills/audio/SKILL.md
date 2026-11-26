@@ -101,12 +101,15 @@ not load that skill.
 
 ## Validation
 
-For scalar `audio_file_name` values in waveform mode, run `test_audio_validation`
-from `agentic_data_engineer.validation` with `file_column="audio_file_name"`. Pass `target_col=split_target_col` for
+For scalar `audio_file_name` values in waveform mode, call the MCP tool
+`validate_audio` (OpenCode: `ade-tools_validate_audio`) with
+`run_dir=output_dir` and `file_column="audio_file_name"`. Fix reported problems
+until `ok` is true. If the tool is unavailable, report validation as blocked,
+not passed. Pass `target_col=split_target_col` for
 classification or scalar anomaly labels, with `multi_label` set appropriately.
 For regression, structured targets and documented empty-label cases, pass
 `target_col=None` and implement task-specific checks. Pass every list-valued
-column to `list_columns`. Keep `check_content_overlap=True`.
+column to `list_columns`. Cross-split content checks are always enabled by this tool.
 
 The waveform validator checks non-empty manifests and audio directories, matching
 schemas, unique complete references, path safety, exact directory coverage,

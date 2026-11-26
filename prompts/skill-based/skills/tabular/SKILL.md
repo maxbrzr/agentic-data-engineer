@@ -133,8 +133,6 @@ For non-temporal tables, do not create artificial timestamps or impose a frequen
   valid numeric values without unnecessary rounding or scaling.
 - Retain stable observation keys in the exports for reproducibility and split
   auditing.
-- Exclude all retained target candidates from the model-feature set; keep them
-  as alternative outcomes, not automatically usable predictors.
 
 ## Preprocessing in `parse()`
 
@@ -142,13 +140,13 @@ For non-temporal tables, do not create artificial timestamps or impose a frequen
 changes no values. Use only fixed steps that learn no statistics from the data:
 
 - Type and unit conversion and evidence-based cleaning as described above.
-- Categorical features become integer codes from the complete documented category
-  list, otherwise from the sorted set of all observed categories; document every
-  mapping in `report.md`.
+- Categorical columns, including categorical alternative target candidates,
+  become integer codes from the complete documented category list, otherwise from
+  the sorted set of all observed categories; document every mapping in
+  `report.md`.
 - The split-driving classification candidate becomes contiguous integers starting
   at `0` in sorted label order; document the mapping. For regression, preserve
-  numeric target values. Alternative candidates keep their authoritative values
-  and may retain source categories.
+  numeric target values.
 - Never impute, interpolate, average, scale, normalize, clip, select features or
   build frequency-based vocabularies from the data; later model training owns
   those steps.
@@ -160,8 +158,9 @@ value. An observation whose required model-input measurement is still missing is
 ineligible, as described in the skeleton's *Missing values* section. Only the
 `tabular-augmentation` skill may re-admit such observations as training rows.
 
-Final model features and the split-driving target must be numeric, complete and
-finite.
+Every exported column must be numeric, complete and finite. Only observation key,
+timestamp and file-reference columns may stay non-numeric; pass them to the
+validator as `exclude_from_numeric` (they must still be complete).
 
 ## Export
 
@@ -179,44 +178,32 @@ not load that skill.
 
 ## Validation
 
-Run the aggregate tabular validator on a validation-only projection that removes
-alternative target candidate columns (never drop them from the exports, and do not
-impute or encode them to pass checks). Validate the alternative candidates
-separately against source data.
-
-```python
-from agentic_data_engineer.validation import test_tabular_splits
-
-alternative_targets = [col for col in target_candidates if col != split_target_col]
-test_tabular_splits(
-    train_df.drop(columns=alternative_targets),
-    test_df.drop(columns=alternative_targets),
-    split_target_col,
-    task_type="classification",  # or "regression"
-    exclude_from_numeric=[...],  # retained metadata incl. time/key columns
-    key_columns=[...],           # validated observation key
-    group_columns=[...],         # protected entity keys when applicable
-    time_col=...,                # only for temporal data
-    require_chronological=...,   # true when future-to-past leakage is possible
-)
-```
+Call the MCP tool `validate_tabular` (OpenCode: `ade-tools_validate_tabular`)
+with `run_dir=output_dir`, `target_col=split_target_col`,
+`task_type="classification"` or `"regression"`, and the appropriate
+`exclude_from_numeric`, `key_columns`, `group_columns`, `time_col` and
+`require_chronological` arguments. It reads the exported manifests itself.
+Never drop, impute or re-encode columns only to pass the checks. Fix reported
+problems and repeat until `ok` is true. If the tool is unavailable, report validation as blocked;
+do not claim that these checks passed.
 
 It checks non-empty tables, unique columns, a non-constant target present in both
-splits, identical columns/dtypes, numeric features and target, no null/NaN/inf,
+splits, identical columns/dtypes, numeric columns, no null/NaN/inf,
 no duplicate observation or protected group across splits, contiguous integer
 classes without unseen test classes and, if requested, no temporal overlap.
 
 Run the complete processor a second time and compare:
 
 ```python
-from agentic_data_engineer.validation import test_deterministic_splits
+from agentic_data_engineer.parser_validation import test_deterministic_splits
 
 test_deterministic_splits(first_train, first_test, second_train, second_test)
 ```
 
-For genuinely time-indexed tasks that require a regular grid, also use
-`test_datetimeindex_consistency()` and `test_timestamps()` with the frequency
-inferred by the processor. Do not force ordinary tables into a `DatetimeIndex`.
+For genuinely time-indexed tasks that require a regular grid, also pass
+`expected_freq`, `expected_timezone` and `time_col` to `validate_tabular`.
+The server runs the existing index and frequency checks on each split using
+that time column. Do not require a regular grid for ordinary tables.
 
 In the report additionally cover temporal processing, categorical/unit/type
-handling and the split-driving versus alternative validation results.
+handling, and which target candidates are used as model inputs and why.

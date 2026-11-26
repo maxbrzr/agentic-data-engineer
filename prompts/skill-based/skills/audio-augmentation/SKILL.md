@@ -156,8 +156,20 @@ PNG and actually shows each used method with its baseline and recorded settings.
 
 ### Validate and report
 
-Run all four augmentation checks from `agentic_data_engineer.validation` explicitly
-for both waveform and Mel exports; `test_audio_validation` does not call them.
+Call the MCP tool `validate_augmentation` (OpenCode:
+`ade-tools_validate_augmentation`) with `run_dir=output_dir`, `modality="audio"`,
+`target_columns` set to every target that must be preserved (including alternative
+targets) and `multi_label_columns` where applicable, and `file_column="audio_file_name"`. It reads the exported
+training manifest and `augmentation.csv` itself and runs `test_augmentation_lineage` (including Mixup partners from
+`partner_file_name`) and `test_augmentation_targets`. Fix reported
+problems and repeat until `ok` is true. It does not yet run `test_augmentation_preserves_originals` or
+`test_augmentation_audit_coverage`; report these
+as not validated, never as passed. Do not import server code in the agent
+environment. If the tool is unavailable, report augmentation validation as blocked.
+The following describes the complete required checks.
+
+The required checks are the four augmentation checks in `mcp_server.validation`,
+for both waveform and Mel exports; `validate_audio` does not run them.
 Before augmentation, retain independent copies of both manifests and SHA-256
 mappings for all original training and test model-input files. Compare them with
 the reloaded final exports:

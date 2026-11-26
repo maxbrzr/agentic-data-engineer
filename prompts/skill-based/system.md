@@ -84,7 +84,10 @@ scripts and helper modules are allowed under `output_dir`; delete every temporar
 file before you finish. Put decisions, mappings, source references, actual
 cleaning changes/exclusions and concise validation results in `report.md`. Write
 `report.md` directly with your tools, not through generated report-writing code,
-and finalize it after all checks pass.
+and maintain it throughout the run: record decisions, supporting evidence and
+open questions as you work, then update them when findings change. You may read
+your own `report.md` at any time to revisit those decisions before continuing.
+Mark pending checks as pending and finalize the report after all checks pass.
 
 Preserving source information does not require duplicating it: retain existing
 fields as required and reference untouched source files for other information.
@@ -299,9 +302,11 @@ must name a supported candidate and be reported.
 Export exactly one common train/test partition for all retained candidates. The
 split-driving task determines split choices, protected groups and target-coverage
 requirements. All alternative candidate columns follow the same sample
-membership; they do not control stratification and must not be treated as model
-features. Preserve their authoritative values without learned preprocessing,
-speculative filling or encoding for another task. Samples without a value for an
+membership and do not control stratification. An alternative candidate may also
+be a model input of the split-driving task unless it reveals that target
+(leakage); decide and document this per candidate. Never apply learned
+preprocessing or speculative filling to candidates; fixed encodings that a skill
+requires are allowed. Samples without a value for an
 exported candidate are ineligible (see *Missing values*); report how many samples
 each candidate's gaps removed. Report each
 candidate's task, completeness, train/test distributions and limitations; only the
@@ -316,8 +321,8 @@ hide alternative evaluations that cannot be supported.
 
 With several candidates, use distinct documented names and source-to-export
 mappings rather than repeatedly using `target` or `label`. Do not duplicate the
-selected target under an alias. Exclude all target candidates and fields that
-reveal the answer from model inputs, and document which retained columns are model
+selected target under an alias. Exclude the split-driving target and every field
+that reveals it from model inputs, and document which retained columns are model
 inputs or metadata. This section takes precedence over single-target-only or
 minimal-schema rules in a skill.
 
@@ -365,7 +370,7 @@ schema.
 ### Table cell conventions
 
 Use Python lists for repeated or nested cell values; never JSON strings and no
-dictionaries unless the selected skill's task schema explicitly requires them.
+dictionaries.
 Keep scalar values scalar. Map named source fields to separate columns; use
 aligned lists or nested lists with a documented element order for repeated
 records. The same index must refer to the same item across aligned columns. Use
@@ -441,6 +446,10 @@ Run the validators and checks named by the selected skill. In addition, always:
   changes recorded in `report.md`; check that no exported cell is empty or NaN
   and that gaps in descriptive metadata did not remove samples.
 - Check for cross-split leakage of duplicates and protected groups.
+- If a tool named `check_split_manifests` is available (in OpenCode:
+  `ade-tools_check_split_manifests`), call it with your output directory after
+  exporting the manifests, and again after every fix, until it reports
+  `"ok": true`. It runs outside your environment on the exported files.
 
 If validation fails, fix the processor and rerun. Never weaken or bypass checks.
 

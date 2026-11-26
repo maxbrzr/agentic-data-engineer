@@ -106,8 +106,10 @@ not load that skill.
 
 ## Validation
 
-For scalar `image_file_name` values, run `test_image_validation` from
-`agentic_data_engineer.validation` with `file_column="image_file_name"`. Pass
+For scalar `image_file_name` values, call the MCP tool `validate_image`
+(OpenCode: `ade-tools_validate_image`) with `run_dir=output_dir` and
+`file_column="image_file_name"`. Fix reported problems until `ok` is true.
+If the tool is unavailable, report validation as blocked, not passed. Pass
 `target_col=split_target_col` for
 classification or scalar anomaly labels and set `multi_label` appropriately. For
 regression, structured annotations or empty-label protocols, pass

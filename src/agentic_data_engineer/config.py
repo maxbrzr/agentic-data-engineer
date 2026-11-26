@@ -62,7 +62,7 @@ class PipelineConfig:
 
         augmentation = _AUGMENTATION_DISABLED
         if self.data_augmentation:
-            path = self.prompt_path.parent / "augmentation" / self.prompt_path.name
+            path = self.prompt_path.parent / "augmentation.md"
             if not path.is_file():
                 raise FileNotFoundError(f"Augmentation subprompt does not exist: {path}")
             subprompt = path.read_text(encoding="utf-8").strip()

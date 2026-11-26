@@ -11,6 +11,14 @@ project_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 compose_file="$project_root/compose.mcp.yml"
 network_name=ade-mcp
 
+# Used by compose.mcp.yml for the shared data/output mounts and the user ID.
+mkdir -p "$project_root/data" "$project_root/output"
+export ADE_ROOT="$project_root"
+ADE_UID=$(id -u)
+ADE_GID=$(id -g)
+export ADE_UID
+export ADE_GID
+
 case "$command_name" in
     start)
         docker network inspect "$network_name" >/dev/null 2>&1 \

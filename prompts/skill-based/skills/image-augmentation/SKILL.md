@@ -119,8 +119,20 @@ but does not guarantee distinct-method coverage. Exclude the preview from manife
 
 ### Validate and report
 
-Run all four augmentation checks from `agentic_data_engineer.validation` explicitly;
-`test_image_validation` does not call them. Before augmentation, retain independent
+Call the MCP tool `validate_augmentation` (OpenCode:
+`ade-tools_validate_augmentation`) with `run_dir=output_dir`, `modality="image"`,
+`target_columns` set to every target that must be preserved (including alternative
+targets) and `multi_label_columns` where applicable, and `file_column="image_file_name"`. It reads the exported
+training manifest and `augmentation.csv` itself and runs `test_augmentation_lineage`, `test_augmentation_targets` and
+`test_image_augmentation_pixels`. Fix reported
+problems and repeat until `ok` is true. It does not yet run `test_augmentation_preserves_originals` or
+`test_augmentation_audit_coverage`; report these
+as not validated, never as passed. Do not import server code in the agent
+environment. If the tool is unavailable, report augmentation validation as blocked.
+The following describes the complete required checks.
+
+The required checks are the augmentation checks in `mcp_server.validation`;
+`validate_image` does not run them. Before augmentation, retain independent
 copies of both manifests and SHA-256 mappings for all original training and test
 model-input files. Compare them with the reloaded final exports:
 

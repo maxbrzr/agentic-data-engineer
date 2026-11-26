@@ -31,6 +31,11 @@ services:
     ports:
       - "127.0.0.1:54321:54321"
       - "127.0.0.1:54322:54322"
+    networks:
+      # default: unchanged project network; ade-mcp: reach the MCP server
+      # at http://mcp-server:8000/mcp (created by scripts/opencode or scripts/mcp).
+      - default
+      - ade-mcp
     volumes:
       # Preserve the absolute paths sent by the host pipeline. These are direct,
       # non-nested bind mounts; the host repository itself is not mounted. The
@@ -60,3 +65,8 @@ services:
       timeout: 3s
       retries: 20
       start_period: 10s
+
+networks:
+  ade-mcp:
+    external: true
+    name: ade-mcp

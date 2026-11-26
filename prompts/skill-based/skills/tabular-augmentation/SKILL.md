@@ -155,7 +155,20 @@ any sampler scaling in `report.md`.
 
 ### Validate and report
 
-Run all four augmentation checks from `agentic_data_engineer.validation` explicitly.
+Call the MCP tool `validate_augmentation` (OpenCode:
+`ade-tools_validate_augmentation`) with `run_dir=output_dir`, `modality="tabular"`,
+`target_columns` set to every target that must be preserved (including alternative
+targets) and `multi_label_columns` where applicable. It reads the exported
+training manifest and `augmentation.csv` itself and runs `test_augmentation_targets` (parents from `parent_row_indices` in
+`parameters`, otherwise `original_row_index`). Fix reported
+problems and repeat until `ok` is true. It does not yet run `test_augmentation_preserves_originals`,
+`test_augmentation_audit_coverage` or `test_augmentation_lineage` (row hashes use
+your own documented serialization); report these
+as not validated, never as passed. Do not import server code in the agent
+environment. If the tool is unavailable, report augmentation validation as blocked.
+The following describes the complete required checks.
+
+The required checks are the four augmentation checks in `mcp_server.validation`.
 Before augmentation, retain independent copies of both split tables and original
 training-row hashes using the documented serialization above. Compare them with
 the reloaded final exports:

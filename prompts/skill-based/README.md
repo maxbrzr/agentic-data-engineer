@@ -1,48 +1,57 @@
-# Skill-based prompts (Experiment)
+# Skill-based prompts
 
-Statt eines monolithischen Prompts pro Modalität bekommt der Agent ein gemeinsames
-Überskelett (`system.md`) und lädt die passenden Skills selbst — bei OpenCode über
-das native `skill`-Tool, bei Pi per `read` aus der automatisch angehängten
-Skill-Liste.
+Der Agent bekommt ein gemeinsames Überskelett (`system.md`) und lädt die
+passenden Skills selbst — bei OpenCode über das native `skill`-Tool, bei Pi per
+`read` aus der automatisch angehängten Skill-Liste.
 
 ```text
 prompts/skill-based/
 |-- system.md                         # Systemprompt: Rolle, Workflow, Targets, Split, parser.py, Report
-|-- augmentation/system.md            # wird bei --data-augmentation in {{DATA_AUGMENTATION}} eingesetzt
+|-- augmentation.md                   # wird bei --data-augmentation in {{DATA_AUGMENTATION}} eingesetzt
+|-- output-format/
+|   |-- csv.md                        # wird je nach --output-format in {{OUTPUT_FORMAT_RULES}} eingesetzt
+|   `-- parquet.md
 `-- skills/
-    |-- tabular/SKILL.md              # Tabellen, Zeitreihen-Alignment, Preprocessing, test_tabular_splits
+    |-- tabular/SKILL.md              # Tabellen, Zeitreihen-Alignment, Preprocessing, validate_tabular
     |-- tabular-augmentation/SKILL.md
-    |-- image/SKILL.md                # images/masks/annotations, Annotationsschemata, test_image_validation
+    |-- image/SKILL.md                # images/masks/annotations, Annotationsschemata, validate_image
     |-- image-augmentation/SKILL.md
-    |-- audio/SKILL.md                # Waveform vs. Mel, Speaker-Splits, test_audio_validation
+    |-- audio/SKILL.md                # Waveform vs. Mel, Speaker-Splits, validate_audio
     |-- audio-augmentation/SKILL.md
-    `-- document/SKILL.md             # PDF/Text, eine Zeile pro Dokument, minimale Manifeste (keine Augmentierung)
+    |-- document/SKILL.md             # PDF/Text, eine Zeile pro Dokument, minimale Manifeste (keine Augmentierung)
+    `-- multimodal/SKILL.md           # mehrere Modalitäten pro Beobachtung (keine Augmentierung)
 ```
 
 ## Ablauf
 
-1. OpenCode: Das Image kopiert `skills/` nach `/etc/opencode/skills`;
-   `docker/opencode/opencode.json` registriert den Ordner über `skills.paths`
-   und erlaubt das `skill`-Tool.
-   Pi: Das Image kopiert `skills/` nach `/etc/pi/skills`; `docker/pi/runner.py`
-   übergibt `--skill /etc/pi/skills` (lädt trotz `--no-skills`, sonst keine
-   Discovery). Pi hängt die Liste auch an einen eigenen `--system-prompt` an.
-   In beiden Fällen sieht das Modell automatisch Name und `description` jedes Skills.
-2. Der Agent inspiziert die Daten, wählt die Modalität und lädt den
+1. Der Host baut den Systemprompt aus `system.md` (einmal pro Lauf):
+   - `{{DATA_AUGMENTATION}}`: ohne Flag „disabled“, mit `--data-augmentation`
+     der Inhalt von `augmentation.md`.
+   - `{{OUTPUT_FORMAT}}` und `{{OUTPUT_FORMAT_RULES}}`: `csv` bzw. `parquet` und
+     die Regeln aus `output-format/<format>.md`.
+2. Skills registrieren:
+   - OpenCode: Das Image kopiert `skills/` nach `/etc/opencode/skills`;
+     `docker/opencode/opencode.json` registriert den Ordner über `skills.paths`
+     und erlaubt das `skill`-Tool. Die Skill-Liste steht in der Beschreibung des
+     `skill`-Tools.
+   - Pi: Das Image kopiert `skills/` nach `/etc/pi/skills`; `docker/pi/runner.py`
+     übergibt `--no-skills --skill /etc/pi/skills` (keine automatische Suche,
+     nur dieser Ordner). Pi hängt die Liste als `<available_skills>` an den
+     Systemprompt an.
+3. Der Agent inspiziert die Daten, wählt die Modalität und lädt den
    Modalitäts-Skill (Dokumentation in `report.md`, Abschnitt `Modality and skill`).
-3. Augmentierung: `{{DATA_AUGMENTATION}}` in `system.md` wird wie bei den alten
-   Prompts vom Host ersetzt — ohne Flag durch „disabled“, mit
-   `--data-augmentation` durch `augmentation/system.md`. Nur dann lädt der Agent
+4. Nur bei aktivierter Augmentierung lädt er nach dem Einfrieren des Splits
    zusätzlich `<modalität>-augmentation`.
 
 ## Ausführen
 
 ```bash
-uv run --extra opencode agentic-data-engineer --example bearing --harness opencode --provider opencode --model deepseek-v4-flash-free --prompt prompts/skill-based/system.md
+uv run --extra opencode agentic-data-engineer --example bearing --provider kit --model kit.deepseek-v4-flash
 ```
 
-Skill-Änderungen landen beim nächsten Start im Container, weil `scripts/opencode
-start` das Image mit `--build` neu baut. Lokal prüfen, welche Skills OpenCode findet:
+`system.md` ist der Standard-Prompt; `--prompt` ist nicht nötig. Skill-Änderungen
+landen beim nächsten Start im Container, weil `scripts/opencode start` das Image
+mit `--build` neu baut. Lokal prüfen, welche Skills OpenCode findet:
 
 ```bash
 opencode debug skill
@@ -58,13 +67,15 @@ und `description` (was + wann). Neue Modalitäten zusätzlich in `system.md` unt
 
 ## Hinweise
 
-- Für Dokumente gibt es noch keinen Augmentierungs-Skill. `--data-augmentation` bei
-  Dokument-Datensätzen führt deshalb zu einem abgelehnten Lauf (Host verlangt
+- Die Datenvalidatoren liegen im MCP-Server (`mcp_server/`). Tabellen-, Bild- und
+  Audio-Skills verwenden `validate_tabular`, `validate_image` und
+  `validate_audio`; dafür muss der MCP-Server laufen (`./scripts/mcp start`).
+  Pi ist noch nicht angebunden. Der Host erzwingt diese Prüfungen nicht.
+- Augmentierung wird über das MCP-Tool `validate_augmentation` geprüft (Herkunft,
+  Targets, bei Bildern Pixel; bei Tabellen nur Targets). „Originale unverändert“ und
+  „Audit vollständig“ brauchen einen Vorher-Stand und sind nicht angebunden.
+- Für Dokumente und multimodale Daten gibt es keinen Augmentierungs-Skill.
+  `--data-augmentation` führt dort zu einem abgelehnten Lauf (Host verlangt
   `augmentation.csv`); der Agent ist angewiesen, keine Augmentierung zu erfinden.
-- Pi hat kein `skill`-Tool; das Modell muss die `SKILL.md` selbst lesen. `system.md`
-  verlangt das ausdrücklich, garantiert ist es aber nicht.
-- Die Skills sind im Image immer registriert, also auch bei Läufen mit den alten
-  monolithischen Prompts sichtbar.
-- `skills/*-augmentation/SKILL.md` sind aus `legacy/prompts/augmentation/*.md`
-  entstanden (mit Frontmatter und angepasstem Wortlaut) und sind jetzt die
-  maßgebliche Fassung; die Legacy-Dateien werden nicht mehr weitergepflegt.
+- Bei Pi muss das Modell die `SKILL.md` selbst lesen. `system.md` verlangt das
+  ausdrücklich, garantiert ist es aber nicht.

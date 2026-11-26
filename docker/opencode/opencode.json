@@ -92,6 +92,13 @@
   "skills": {
     "paths": ["/etc/opencode/skills"]
   },
+  "mcp": {
+    "ade-tools": {
+      "type": "remote",
+      "url": "http://mcp-server:8000/mcp",
+      "enabled": true
+    }
+  },
   "permission": {
     "*": "allow",
     "read": "allow",

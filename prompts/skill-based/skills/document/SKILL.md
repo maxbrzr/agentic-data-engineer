@@ -13,7 +13,7 @@ span; define it before selecting the target.
 
 ## Explicit overrides of the skeleton
 
-This skill deliberately deviates from the skeleton in three points:
+This skill deliberately deviates from the skeleton in two points:
 
 1. **One row per primary document**, even when the prediction unit is finer
    (page, passage, region, question, span or pair). Finer units are stored as
@@ -21,7 +21,6 @@ This skill deliberately deviates from the skeleton in three points:
    one split.
 2. **Minimal manifests** instead of retaining all source attributes (see below);
    the skeleton's target-candidate rules still take precedence.
-3. **Lists of dictionaries** for structured annotations (see Task schemas).
 
 ## Output layout
 
@@ -98,27 +97,30 @@ Use one of these as split-driving task unless documentation specifies another:
   otherwise `summaries` as `list[str]` in both manifests.
 - **Translation:** `text` with the target-language text; add `source_language` /
   `target_language` only when the language varies and conditions the task.
-- **Question answering:** `questions` as a list of dicts with at least `question`
-  and `answer`; add page/span fields only when localization is required.
-- **Spans / NER / token classification:** `spans` as a list of dicts with
-  `start_char`, `end_char`, `label`; zero-based half-open offsets against the exact
+- **Question answering:** aligned list columns `questions_question` and
+  `questions_answer`; add `questions_<field>` page/span columns only when
+  localization is required.
+- **Spans / NER / token classification:** aligned list columns
+  `spans_start_char`, `spans_end_char`, `spans_label`; zero-based half-open offsets against the exact
   authoritative text with `0 <= start_char < end_char <= text_length`. Never
   create offsets from ad hoc PDF extraction.
-- **Page-level classification:** `pages` as a list of dicts with one-based
-  `page_number` and `label`, validated against the PDF page count. Plain text is
+- **Page-level classification:** aligned list columns `pages_page_number`
+  (one-based) and `pages_label`, validated against the PDF page count. Plain text is
   ineligible without authoritative page boundaries.
-- **Layout / region classification:** `regions` as a list of dicts with
-  `page_number`, `label`, `xmin`, `ymin`, `xmax`, `ymax`; preserve the documented
+- **Layout / region classification:** aligned list columns
+  `regions_page_number`, `regions_label`, `regions_xmin`, `regions_ymin`,
+  `regions_xmax`, `regions_ymax`; preserve the documented
   coordinate system and validate against page dimensions.
-- **Document pairs / similarity / entailment:** `pairs` as a list of dicts with
-  `other_document_file_name` and `label`, resolving within the same split; follow the
+- **Document pairs / similarity / entailment:** aligned list columns
+  `pairs_other_document_file_name` and `pairs_label`, resolving within the same split; follow the
   documented ordered/unordered semantics and do not duplicate reversed pairs.
 
 If the documentation specifies a different task, follow it. Retain compatible
 alternative targets, but do not add another modality or mix prediction units.
 Load spans, regions, questions, summaries and pairs through small task-specific
-helpers. Structured annotations in this skill are lists of dictionaries (an
-explicit exception to the skeleton's cell convention). Partition documents before
+helpers. Store structured annotations as aligned list columns named
+`<list>_<key>`, one per field, so that the same index refers to the same item
+(skeleton cell convention). Partition documents before
 attaching complete annotation lists. Never use JSON strings or create
 `<split>_*` annotation tables.
 
@@ -154,7 +156,8 @@ installed libraries. Validate that:
    malformed; every referenced page exists.
 6. Required text files decode with the documented encoding and keep their exact
    bytes; character offsets resolve against the authoritative text.
-7. Every inline annotation list parses safely, belongs to its own row, and every
+7. Every inline annotation list parses safely, belongs to its own row, aligned
+   list columns of one annotation have equal length per row, and every
    required association or annotation tuple is unique.
 8. Labels, numeric targets, texts, answers, spans, pages and regions match the
    source and are non-empty where required.
