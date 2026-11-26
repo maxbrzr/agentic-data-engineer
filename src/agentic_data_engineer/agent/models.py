@@ -88,9 +88,8 @@ MODELS_BY_PROVIDER = {
 MODELS = tuple(model for models in MODELS_BY_PROVIDER.values() for model in models)
 
 DEFAULT_HARNESS = "opencode"
-# OpenCode defaults to the free OpenCode Zen model (no API key needed); Pi has
-# no OpenCode Zen access, so it keeps the KIT default.
-DEFAULT_PROVIDER_BY_HARNESS = {"opencode": "opencode", "pi": "kit"}
+# Both harnesses default to KIT (kit.deepseek-v4-flash); OpenCode Zen is Pi-incompatible.
+DEFAULT_PROVIDER_BY_HARNESS = {"opencode": "kit", "pi": "kit"}
 DEFAULT_PROVIDER = DEFAULT_PROVIDER_BY_HARNESS[DEFAULT_HARNESS]
 DEFAULT_MODEL_BY_PROVIDER = {
     provider.id: provider.default_model for provider in PROVIDER_CATALOG.values()

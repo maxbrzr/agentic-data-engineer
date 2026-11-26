@@ -108,10 +108,9 @@ Start the MCP validation server once (see [MCP validation server](#mcp-validatio
 ./scripts/mcp start
 ```
 
-OpenCode is selected by default (`--harness pi` switches). OpenCode defaults to
-the free `opencode/mimo-v2.6-flash-free` (no API key); Pi, which cannot use
-OpenCode Zen, defaults to `kit/kit.deepseek-v4-flash` (requires
-`KIT_TOOLBOX_API_KEY`). The CLI builds the container,
+OpenCode is selected by default (`--harness pi` switches). Both harnesses default to
+`kit/kit.deepseek-v4-flash` (requires `KIT_TOOLBOX_API_KEY`); `--provider opencode`
+selects the free `mimo-v2.6-flash-free` without an API key. The CLI builds the container,
 mounts the selected dataset, and checks the sandbox automatically. Diagnostic
 commands are available through `./scripts/opencode`.
 

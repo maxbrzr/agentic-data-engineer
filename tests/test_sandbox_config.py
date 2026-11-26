@@ -181,7 +181,7 @@ class SandboxConfigurationTests(unittest.TestCase):
     def test_model_defaults_and_compatibility(self):
         self.assertEqual(
             resolve_model_config("opencode", None, None),
-            ModelConfig("opencode", "mimo-v2.6-flash-free"),
+            ModelConfig("kit", "kit.deepseek-v4-flash"),
         )
         self.assertEqual(
             resolve_model_config("pi", None, None),
