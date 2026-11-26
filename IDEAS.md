@@ -20,4 +20,4 @@
 
 - analyze class balance, intended use, mldcat-ap support
 
-- (lars) kann man den description text der KI allianz noch irgendwie mit scrapen?
+- (lars) can we also scrape the description text from the KI Allianz somehow?
