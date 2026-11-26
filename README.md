@@ -1,7 +1,7 @@
 # Agentic Data Engineer
 
-Agentic Data Engineer turns raw tabular datasets into reproducible, ML-ready
-outputs. An agent inspects the data, chooses a task and leakage-aware split,
+Agentic Data Engineer turns raw datasets (tabular, image, audio, document and
+multimodal) into reproducible, ML-ready outputs. An agent inspects the data, chooses a task and leakage-aware split,
 creates a reusable processor, and exports validated train/test data. The pipeline
 then generates ML Croissant metadata and provenance.
 
@@ -14,8 +14,25 @@ implemented yet:
 
 - dataset discovery through the Piveau REST API;
 - uploading or registering results with Piveau;
-- data integration across datasets;
-- non-tabular data.
+- data integration across datasets.
+
+> **Consolidation branch.** This branch merges `main` (demo examples,
+> processor/dcat-ap-hub packaging, provenance, provider catalog) with
+> `Multimodal` (modality skills, MCP validation server, augmentation, Parquet
+> output). Open decisions are tracked in
+> [docs/consolidation-main-multimodal.md](docs/consolidation-main-multimodal.md).
+
+## Prompts
+
+The default prompt is `prompts/skill-based/system.md`: a shared system skeleton
+from which the agent loads one modality skill (`tabular`, `image`, `audio`,
+`document`, `multimodal`) and, with `--data-augmentation`, an augmentation
+skill. See [prompts/skill-based/README.md](prompts/skill-based/README.md).
+
+`--output-format csv|parquet` (default `csv`) selects the manifest format
+(`train.csv`/`test.csv` or `train.parquet`/`test.parquet`). dcat-ap-hub
+currently processes CSV splits only, so packaged Parquet runs cannot yet be
+re-processed with `Dataset.process()`.
 
 ## Quick start
 
@@ -52,6 +69,22 @@ dcat-ap-hub then downloads each example from its source portal into
 `data/<key>/` on its first run and reuses it afterwards. Set `ADE_CATALOG_URL`
 to use another server.
 
+Six further examples cover non-tabular and multimodal data. Their DCAT-AP
+records ship with the package (`src/agentic_data_engineer/retrieval/metadata/`),
+so they need no catalog server:
+
+| Example key | Data / task |
+| --- | --- |
+| `copper-rings-insertion-attempts` | Multimodal: RGB images, robot pose and force/torque data (Zenodo) |
+| `machine-predictive-maintenance-classification` | Simple CSV, machine failure classification |
+| `workpieces-image-dataset` | Image classification, workpiece surface defects (Zenodo) |
+| `vale-semantic-terrain-segmentation` | Image segmentation |
+| `printed-paper-scratches` | Printed-paper image defects |
+| `bearing` | Audio anomaly detection |
+
+An earlier download below `data/<key>/` (a folder holding
+`dcat-ap-metadata.jsonld`) is reused instead of downloading again.
+
 Each dataset is downloaded and checked before the agent sandbox starts; a
 dataset the pipeline cannot use, such as one whose record has no license,
 fails with a one-line error, and with `--all` the remaining datasets still run.
@@ -69,7 +102,13 @@ The URL must be absolute and use HTTP or HTTPS. The pipeline derives a stable
 to a dataset supported by `dcat-ap-hub`, and its downloaded metadata must
 contain the fields required for Croissant generation.
 
-Pi is selected by default (`--harness opencode` switches). Both harnesses default to
+Start the MCP validation server once (see [MCP validation server](#mcp-validation-server)):
+
+```bash
+./scripts/mcp start
+```
+
+OpenCode is selected by default (`--harness pi` switches). Both harnesses default to
 `kit/kit.deepseek-v4-flash` (requires `KIT_TOOLBOX_API_KEY`). The CLI builds the container,
 mounts the selected dataset, and checks the sandbox automatically. Diagnostic
 commands are available through `./scripts/opencode`.
@@ -214,7 +253,32 @@ uv run agentic-data-engineer \
 ```
 
 Pi starts a disposable container for each turn and stores its session in the
-run directory.
+run directory. Pi is not connected to the MCP validation server yet, so its
+agents cannot call the validation tools.
+
+## Optional data augmentation
+
+> Do not use `--data-augmentation` for document (PDF/plain-text) or multimodal
+> datasets: there is no augmentation skill for them yet, so the agent exports
+> originals only and the host rejects the run because `augmentation.csv` is
+> missing.
+
+Augmentation is disabled by default. The augmentation subprompt is
+`prompts/skill-based/augmentation.md`, next to the main prompt. With
+`--data-augmentation`, the loader inserts it at the `{{DATA_AUGMENTATION}}`
+placeholder of the system prompt; the agent then loads the augmentation skill of
+the selected modality. Without the flag, an explicit no-augmentation instruction
+is inserted.
+
+Only training data may be augmented after original split membership is fixed.
+The agent must track source lineage in `augmentation.csv`, use a recorded seed
+and report techniques, parameters, counts and validation results. `process()`
+reproduces the unaugmented split only, so the isolated processor check compares
+just the test manifest for augmented runs (recorded as `not_checked` in
+provenance).
+
+Add `--test` to print the fully composed system prompt before the run. The
+pipeline still executes normally; this is not a dry run.
 
 ## Pipeline
 
@@ -223,7 +287,8 @@ configured example
     → dcat-ap-hub retrieval
     → DCAT metadata preflight
     → OpenCode or Pi agent
-    → processor.py + train.csv + test.csv
+    → processor.py + train/test manifests (CSV or Parquet) + report.md
+      (agent validates via MCP tools)
     → Croissant Baker
     → dataset package (data/ for dcat-ap-hub)
     → isolated processor check
@@ -232,15 +297,16 @@ configured example
 
 The agent infers the task, target, preprocessing, and split from sampled data,
 then writes and validates the artifacts. Retrieval, orchestration, Croissant
-generation, and provenance run on the host; only the agent harness runs in
-Docker. A common interface keeps the pipeline independent of harness and model.
+generation, and provenance run on the host; the agent harness, the MCP
+validation server and the processor check run in Docker. A common interface keeps the pipeline independent of harness and model.
 
 ## Sandbox
 
 The agent container receives:
 
 - `data/<example>/` as read-only;
-- `output/<example>/` as writable;
+- only the current run directory `output/<example>/runs/<run>/` as writable,
+  so earlier runs are not visible to the agent;
 - an otherwise read-only container filesystem and isolated temporary storage;
 - network access only as required for provider calls.
 
@@ -249,14 +315,17 @@ It runs as a non-root user with Linux capabilities dropped,
 raw data is writable or the output directory is not writable. Other datasets
 and their outputs are outside the writable boundary.
 
-OpenCode runs as a local service; Pi runs as a disposable one-shot container.
+OpenCode runs as a local service that the harness restarts for every run with
+that run's directory mounted
+(`./scripts/opencode start <example> <run-dir> [data-dir-name]`); Pi runs as a
+disposable one-shot container per turn.
 
 After the agent, the pipeline re-runs `processor.py` on the packaged `data/`
 folder in a separate one-shot container (`compose.processor.yml`): no network,
 read-only filesystem except that folder, and the same Python packages as the
 agents (`docker/processor/requirements.txt`). It calls
 `process(data_dir, data_dir/processed)` exactly as dcat-ap-hub does and rejects
-the run unless `train.csv` and `test.csv` are byte-identical to the agent's
+the run unless the train/test manifests are byte-identical to the agent's
 exports. Generated code never runs on the host.
 
 ## Outputs
@@ -267,8 +336,13 @@ overwrite one another:
 ```text
 output/<example>/runs/<timestamp>__<provider>__<model>__<run-id>/
 ├── processor.py
-├── train.csv
-├── test.csv
+├── train.csv / train.parquet
+├── test.csv / test.parquet
+├── train/ test/           # copied images, audio or documents, if any
+├── report.md              # written by the agent
+├── augmentation.csv       # only with --data-augmentation
+├── augmentation_preview.png  # only for augmented image data
+├── scratch/               # anything else the agent left behind
 ├── croissant.json
 ├── provenance.json
 ├── data/                  # dcat-ap-hub dataset folder, added after the agent run
@@ -310,3 +384,17 @@ pipeline's own check runs it in the isolated container instead. The record
 names the processor by the relative URL `processor.py`, so publishing the record
 next to `processor.py` keeps it valid: dcat-ap-hub resolves the URL against the
 record's own URL.
+
+## MCP validation server
+
+The dataset validators run in a separate, long-lived MCP server (`mcp_server/`).
+OpenCode agents call them as tools (`ade-tools_<tool>`), for example
+`check_split_manifests`, `validate_tabular` and `validate_augmentation`.
+
+- Start it once with `./scripts/mcp start`; it keeps running and restarts with
+  Docker (`./scripts/mcp stop` stops it, `./scripts/mcp status` shows it).
+- Run `./scripts/mcp start` again after changing `mcp_server/`, to rebuild it.
+- If it is not running, OpenCode still starts, but the validation tools are
+  missing.
+
+Details: [mcp_server/README.md](mcp_server/README.md).

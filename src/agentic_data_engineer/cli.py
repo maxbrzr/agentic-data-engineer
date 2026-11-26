@@ -16,6 +16,7 @@ from .agent.models import (
     resolve_model_config,
 )
 from .config import PipelineConfig
+from .contracts import OUTPUT_FORMATS
 from .metadata import CroissantBakerMetadataGenerator
 from .pipeline import DataEngineeringPipeline
 from .processor_check import DockerProcessorChecker
@@ -30,7 +31,7 @@ from .retrieval import (
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Prepare a DCAT-AP tabular dataset for ML."
+        description="Prepare a DCAT-AP dataset (tabular, image, audio, document or multimodal) for ML."
     )
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument(
@@ -94,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--prompt",
         type=Path,
-        help="Agent prompt path. Defaults to prompts/data-engineer.md in the workspace.",
+        help="Agent prompt path. Defaults to prompts/skill-based/system.md in the workspace.",
     )
     parser.add_argument(
         "--opencode-url",
@@ -124,7 +125,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Do not automatically start or switch the local OpenCode Compose "
-            "sandbox. Mount verification remains enabled."
+            "sandbox. Mount verification remains enabled; the running container "
+            "must already mount the new run directory, which normally only the "
+            "automatic per-run start does."
         ),
     )
     parser.add_argument(
@@ -167,6 +170,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable dcat-ap-hub download progress output.",
     )
+    parser.add_argument(
+        "--data-augmentation",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Enable the selected prompt's augmentation subprompt (default: disabled).",
+    )
+    parser.add_argument(
+        "--output-format",
+        choices=OUTPUT_FORMATS,
+        default="csv",
+        help=(
+            "Format of the train/test manifests written by the agent (default: csv). "
+            "dcat-ap-hub currently processes CSV splits only."
+        ),
+    )
+    parser.add_argument(
+        "--test",
+        action="store_true",
+        help="Print the composed system prompt before running the pipeline normally.",
+    )
     return parser
 
 
@@ -183,6 +206,7 @@ def _create_harness(
     pi_retry_backoff_seconds: float,
     pi_timeout_seconds: float,
     pi_stall_timeout_seconds: float,
+    sandbox_manager=None,
 ):
     if name == "pi":
         from .agent.pi import PiHarness, PiSettings
@@ -209,7 +233,8 @@ def _create_harness(
             max_provider_retries=provider_retries,
             retry_backoff_seconds=retry_backoff_seconds,
             require_sandbox_preflight=True,
-        )
+        ),
+        sandbox_manager=sandbox_manager,
     )
 
 
@@ -272,13 +297,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.no_manage_opencode_sandbox:
             sandbox_manager = configured_sandbox
 
-    prompt_path = args.prompt or workspace_root / "prompts" / "data-engineer.md"
+    prompt_path = args.prompt or workspace_root / "prompts" / "skill-based" / "system.md"
     config = PipelineConfig(
         workspace_root=workspace_root,
         prompt_path=prompt_path,
         model=model,
         force_download=args.force_download,
+        data_augmentation=args.data_augmentation,
+        output_format=args.output_format,
     )
+    try:
+        system_prompt = config.load_system_prompt()
+    except (FileNotFoundError, ValueError) as exc:
+        parser.error(str(exc))
+    if args.test:
+        print("\n--- System prompt ---", flush=True)
+        print(system_prompt, flush=True)
+        print("--- End system prompt ---\n", flush=True)
     pipeline = DataEngineeringPipeline(
         retriever=DcatApHubRetriever(verbose=not args.quiet_download),
         harness=_create_harness(
@@ -293,8 +328,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             pi_retry_backoff_seconds=args.pi_retry_backoff,
             pi_timeout_seconds=args.pi_timeout,
             pi_stall_timeout_seconds=args.pi_stall_timeout,
+            sandbox_manager=sandbox_manager,
         ),
-        metadata_generator=CroissantBakerMetadataGenerator(),
+        metadata_generator=CroissantBakerMetadataGenerator(
+            output_format=args.output_format
+        ),
         processor_checker=DockerProcessorChecker(workspace_root),
         config=config,
     )
@@ -304,12 +342,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             # Download and check the source before starting any agent.
             retrieved = pipeline.prepare(spec)
-            if sandbox_manager is not None:
-                sandbox_manager.ensure(
-                    spec.key,
-                    data_dir_name=spec.local_dir_name,
-                    required_provider=model.provider_id,
-                )
+            # The OpenCode harness starts the sandbox per run directory.
             result = pipeline.run_spec(spec, prepared=retrieved)
         except ValueError as exc:
             # Pipeline errors are explained in their message; no traceback.

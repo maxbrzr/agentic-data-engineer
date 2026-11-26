@@ -5,6 +5,7 @@ ARG PI_VERSION=0.82.1
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         ca-certificates \
+        ffmpeg \
         python3 \
         python3-venv \
         ripgrep \
@@ -22,6 +23,7 @@ RUN python3 -m venv /opt/agent-runtime \
 
 COPY src ./src
 COPY docker/pi/models.json /etc/pi/models.json
+COPY prompts/skill-based/skills /etc/pi/skills
 COPY docker/pi/runner.py ./pi_runner.py
 COPY docker/pi/entrypoint.sh /usr/local/bin/pi-entrypoint
 

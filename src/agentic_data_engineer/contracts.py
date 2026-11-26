@@ -7,6 +7,23 @@ from typing import Any, Protocol, runtime_checkable
 AGENT_LOG_NAME = "agent.log"
 AGENT_TRANSCRIPT_NAME = "agent_transcript.md"
 
+# The agent's reusable processor; dcat-ap-hub calls its module-level
+# process(data_dir, output_dir). Same name as dcat_ap_hub's PROCESSOR_FILENAME.
+PROCESSOR_FILENAME = "processor.py"
+# Written by the agent (skill-based prompt) next to the processor.
+AGENT_REPORT_NAME = "report.md"
+
+OUTPUT_FORMATS = ("csv", "parquet")
+
+
+def split_file_names(output_format: str) -> tuple[str, str]:
+    """Return the train/test manifest file names for an output format."""
+    if output_format not in OUTPUT_FORMATS:
+        raise ValueError(
+            f"Unsupported output format {output_format!r}; choose one of {OUTPUT_FORMATS}."
+        )
+    return f"train.{output_format}", f"test.{output_format}"
+
 
 @dataclass(frozen=True, slots=True)
 class DatasetSpec:
@@ -16,6 +33,7 @@ class DatasetSpec:
     title: str
     url: str
     local_dir_name: str | None = None
+    metadata_resource: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +63,13 @@ class AgentRequest:
     output_dir: Path
     system_prompt: str
     task_prompt: str
+    data_augmentation: bool = False
+    output_format: str = "csv"
+
+    @property
+    def required_outputs(self) -> tuple[str, ...]:
+        """Artifacts that must exist before the host accepts the run."""
+        return (PROCESSOR_FILENAME, *split_file_names(self.output_format))
 
 
 @dataclass(frozen=True, slots=True)

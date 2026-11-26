@@ -2,16 +2,25 @@
 set -eu
 
 usage() {
-    echo "Usage: scripts/opencode {start|stop|logs|status|probe|config} <dataset-key> [data-dir-name]" >&2
+    echo "Usage: scripts/opencode start <dataset-key> <run-dir> [data-dir-name]" >&2
+    echo "       scripts/opencode {stop|logs|status|probe|config} <dataset-key> [data-dir-name]" >&2
+    echo "<run-dir> must be an existing directory directly below output/<dataset-key>/runs/." >&2
+    echo "[data-dir-name] is the folder below data/ to mount (default: <dataset-key>)." >&2
     exit 2
 }
 
 command_name=${1:-}
 example_key=${2:-}
-data_dir_name=${3:-$example_key}
 
 case "$command_name" in
-    start|stop|logs|status|probe|config) ;;
+    start)
+        run_dir_arg=${3:-}
+        data_dir_name=${4:-$example_key}
+        ;;
+    stop|logs|status|probe|config)
+        run_dir_arg=
+        data_dir_name=${3:-$example_key}
+        ;;
     *) usage ;;
 esac
 
@@ -29,6 +38,21 @@ output_dir="$project_root/output/$example_key"
 
 mkdir -p "$dataset_dir" "$output_dir"
 
+# Only one run directory is mounted, so the agent cannot see earlier runs.
+if [ "$command_name" = "start" ]; then
+    [ -n "$run_dir_arg" ] && [ -d "$run_dir_arg" ] || usage
+    run_dir=$(CDPATH= cd -- "$run_dir_arg" && pwd -P)
+    runs_root=$(CDPATH= cd -- "$output_dir" && pwd -P)/runs
+    case "$run_dir" in
+        "$runs_root"/*/*|"$runs_root"/) usage ;;
+        "$runs_root"/*) ;;
+        *) usage ;;
+    esac
+else
+    # Compose needs a value to parse the file; these commands do not mount it.
+    run_dir="$output_dir"
+fi
+
 ADE_UID=$(id -u)
 ADE_GID=$(id -g)
 export ADE_ROOT="$project_root"
@@ -36,9 +60,13 @@ export ADE_UID
 export ADE_GID
 export EXAMPLE_KEY="$example_key"
 export DATA_DIR_NAME="$data_dir_name"
+export ADE_RUN_DIR="$run_dir"
 
 case "$command_name" in
     start)
+        # Shared network with the MCP server (see compose.mcp.yml).
+        docker network inspect ade-mcp >/dev/null 2>&1 \
+            || docker network create ade-mcp >/dev/null
         exec docker compose --file "$compose_file" up \
             --build \
             --detach \
@@ -61,7 +89,7 @@ case "$command_name" in
         docker compose --file "$compose_file" exec -T opencode sh -c '
             set -eu
             data_probe="$1/.opencode-sandbox-write-probe"
-            output_probe="$2/.opencode-sandbox-write-probe"
+            output_probe="$ADE_OUTPUT_DIR/.opencode-sandbox-write-probe"
             workspace_probe="$3/.opencode-sandbox-write-probe"
 
             if touch "$data_probe" 2>/dev/null; then
@@ -77,6 +105,6 @@ case "$command_name" in
             touch "$output_probe"
             rm -f "$output_probe"
             echo "Sandbox probe passed: data and workspace root are read-only; selected output is writable."
-        ' sh "$dataset_dir" "$output_dir" "$project_root"
+        ' sh "$dataset_dir" "$project_root/output" "$project_root"
         ;;
 esac

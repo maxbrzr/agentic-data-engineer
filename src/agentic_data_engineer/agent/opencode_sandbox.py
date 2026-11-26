@@ -1,4 +1,6 @@
+import hashlib
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,10 +38,9 @@ def read_sandbox_attestation(
     probe_token = marker.get("probe_token")
     if (
         not isinstance(output_value, str)
-        or not isinstance(probe_name, str)
-        or probe_name != PROBE_PREFIX + str(probe_token)
         or not isinstance(probe_token, str)
-        or not probe_token
+        or re.fullmatch(r"[0-9a-f]{32}", probe_token) is None
+        or probe_name != PROBE_PREFIX + probe_token
     ):
         raise ValueError("sandbox attestation has no valid live-mount probe")
 
@@ -82,7 +83,7 @@ def _is_within(path: Path, parent: Path) -> bool:
 
 @dataclass(slots=True)
 class OpencodeSandboxManager:
-    """Ensure that the local Compose sandbox matches one example."""
+    """Ensure that the local Compose sandbox mounts exactly one run directory."""
 
     project_root: Path
     base_url: str = "http://127.0.0.1:54321"
@@ -107,19 +108,22 @@ class OpencodeSandboxManager:
     def ensure(
         self,
         example_key: str,
+        output_dir: Path,
         *,
         data_dir_name: str | None = None,
         required_provider: str | None = None,
     ) -> None:
-        """Start or switch the sandbox unless its marker already matches."""
+        """Start or switch the sandbox unless it already mounts this run directory."""
         self._require_provider_environment(required_provider)
         data_dir_name = data_dir_name or example_key
+        output_dir = output_dir.expanduser().resolve()
         if self._matches(
             example_key,
+            output_dir,
             data_dir_name=data_dir_name,
             required_provider=required_provider,
         ):
-            print(f"OpenCode sandbox already matches {example_key}.")
+            print(f"OpenCode sandbox already matches {output_dir}.")
             return
 
         launcher = self.project_root / "scripts" / "opencode"
@@ -129,10 +133,10 @@ class OpencodeSandboxManager:
                 f"not exist: {launcher}"
             )
 
-        print(f"Starting OpenCode sandbox for {example_key}...")
+        print(f"Starting OpenCode sandbox for {example_key} run {output_dir.name}...")
         try:
             self.command_runner(
-                [str(launcher), "start", example_key, data_dir_name],
+                [str(launcher), "start", example_key, str(output_dir), data_dir_name],
                 cwd=self.project_root,
                 check=True,
             )
@@ -144,6 +148,7 @@ class OpencodeSandboxManager:
 
         if not self._matches(
             example_key,
+            output_dir,
             data_dir_name=data_dir_name,
             required_provider=required_provider,
         ):
@@ -152,9 +157,23 @@ class OpencodeSandboxManager:
                 f"the host visibility check for {example_key!r}."
             )
 
+    def data_dir_name(self, data_dir: Path) -> str:
+        """
+        Name of the folder under data/ to mount: the one containing ``data_dir``.
+
+        dcat-ap-hub downloads into ``data/<key>/<title>/``, so the mount is the
+        top-level folder, as for the Pi harness.
+        """
+        data_root = (self.project_root / "data").resolve()
+        try:
+            return Path(data_dir).resolve().relative_to(data_root).parts[0]
+        except (ValueError, IndexError) as exc:
+            raise ValueError(f"Dataset folder {data_dir} is not inside {data_root}") from exc
+
     def _matches(
         self,
         example_key: str,
+        expected_output: Path,
         *,
         data_dir_name: str | None = None,
         required_provider: str | None = None,
@@ -162,7 +181,6 @@ class OpencodeSandboxManager:
         expected_data = (
             self.project_root / "data" / (data_dir_name or example_key)
         ).resolve()
-        expected_output = (self.project_root / "output" / example_key).resolve()
         try:
             marker = self.attestation_reader(
                 str(self.attestation_url),
@@ -172,6 +190,7 @@ class OpencodeSandboxManager:
             return False
 
         configured_providers = marker.get("configured_providers", [])
+        expected_config_sha256 = self._expected_config_sha256()
         provider_ready = (
             required_provider not in PROVIDER_ENV_REQUIREMENTS
             or (
@@ -185,8 +204,19 @@ class OpencodeSandboxManager:
             and self._path(marker.get("output_dir")) == expected_output
             and marker.get("data_read_only") is True
             and marker.get("output_writable") is True
+            and (
+                expected_config_sha256 is None
+                or marker.get("opencode_config_sha256")
+                == expected_config_sha256
+            )
             and provider_ready
         )
+
+    def _expected_config_sha256(self) -> str | None:
+        config_path = self.project_root / "docker" / "opencode" / "opencode.json"
+        if not config_path.is_file():
+            return None
+        return hashlib.sha256(config_path.read_bytes()).hexdigest()
 
     def _require_provider_environment(self, provider: str | None) -> None:
         require_provider_environment(self.project_root, provider)

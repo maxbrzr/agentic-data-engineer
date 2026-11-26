@@ -41,6 +41,7 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("raw data mount is writable", entrypoint)
         self.assertIn("output mount is not writable", entrypoint)
         self.assertIn("agentic-data-engineer-sandbox.json", entrypoint)
+        self.assertIn('"opencode_config_sha256"', entrypoint)
 
     def test_agents_and_processor_check_share_one_runtime(self):
         requirements = ROOT / "docker" / "processor" / "requirements.txt"
@@ -82,7 +83,7 @@ class SandboxConfigurationTests(unittest.TestCase):
             compose,
         )
         self.assertIn(
-            'source: "${ADE_ROOT}/output/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"',
+            'source: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"',
             compose,
         )
         # One read-only data bind plus the service's read-only root filesystem.
@@ -153,6 +154,8 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("ADE_UID=$(id -u)", launcher)
         self.assertIn("ADE_GID=$(id -g)", launcher)
         self.assertIn("--force-recreate", launcher)
+        self.assertIn('export ADE_RUN_DIR="$run_dir"', launcher)
+        self.assertIn('"$runs_root"/*/*', launcher)
 
     def test_cli_documents_automatic_sandbox_management(self):
         cli = (ROOT / "src" / "agentic_data_engineer" / "cli.py").read_text(
@@ -163,10 +166,9 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("--pi-stall-timeout", cli)
         self.assertIn('"--url"', cli)
         self.assertNotIn("--skip-opencode-sandbox-check", cli)
-        self.assertIn(
-            "data_dir_name=spec.local_dir_name",
-            cli,
-        )
+        # The harness (re)starts the sandbox for each run directory.
+        self.assertIn("sandbox_manager=sandbox_manager", cli)
+        self.assertNotIn("sandbox_manager.ensure(", cli)
 
     def test_docker_model_configs_match_provider_catalog(self):
         self.assertEqual(
@@ -226,7 +228,7 @@ class SandboxConfigurationTests(unittest.TestCase):
             compose,
         )
         self.assertIn(
-            'source: "${ADE_ROOT}/output/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"',
+            'source: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"',
             compose,
         )
         self.assertEqual(2, compose.count("read_only: true"))
@@ -259,7 +261,6 @@ class SandboxConfigurationTests(unittest.TestCase):
     def test_dotenv_template_is_tracked_but_secret_file_is_ignored(self):
         gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
         template = (ROOT / ".env.example").read_text(encoding="utf-8")
-
         self.assertIn(".env", gitignore)
         self.assertIn("!.env.example", gitignore)
         self.assertIn("SAIA_API_KEY=", template.splitlines())

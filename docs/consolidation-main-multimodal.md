@@ -1,0 +1,109 @@
+# Consolidating `main` and `Multimodal`
+
+Branch: `consolidate/main-multimodal`, a merge commit of `Multimodal` into
+`main` (merge base `322b28c`). Both branches keep their history; this branch
+is where we fix what does not fit yet before merging into `main`.
+
+## What each branch brought
+
+| Area | `main` | `Multimodal` |
+| --- | --- | --- |
+| Agent artifact | `processor.py` with module-level `process(data_dir, output_dir)` (dcat-ap-hub contract) | `parser.py` with `parse()` / `split()` |
+| Prompt | `prompts/data-engineer.md` (tabular only) | `prompts/skill-based/system.md` + modality and augmentation skills |
+| Validation | `validation.py` imported by the agent in the sandbox | MCP validation server (`mcp_server/`), `metadata/validation.py`, `parser_validation.py` |
+| Output | `train.csv` / `test.csv` | CSV or Parquet manifests, copied assets in `train/` and `test/`, `report.md`, augmentation audit |
+| Examples | 13 tabular datasets from the local catalog server, `--url` | 6 image / audio / multimodal / tabular datasets with packaged DCAT-AP records |
+| Packaging | `data/` dataset folder for dcat-ap-hub, draft AI-ready record, isolated processor check, source provenance | none |
+| Models | provider catalog (`providers/*.json`), `--list-models`, `scripts/sync-models`, Blablador | per-run OpenCode model pinning and response-model check |
+| Sandbox | mounts `data/<data-dir-name>` (hub downloads into `data/<key>/<title>/`) | mounts only the current run directory; skills baked into images; `ffmpeg`, Pillow |
+| Logs | fixed `agent.log` / `agent_transcript.md`, Pi transcript | unchanged names |
+
+## How the conflicts were resolved
+
+- **`parser.py` → `processor.py` everywhere.** The skill-based prompts now ask
+  for `parse()`, `split()` **and** `process()`. `process()` writes the
+  manifests and copies the referenced assets, so a published dataset folder is
+  usable through `Dataset.process()`. Main's `float_precision="round_trip"`
+  rule and the "never read the hub's sidecars" rule were ported into
+  `system.md`.
+- **Prompt:** the skill-based prompt is the default; `prompts/data-engineer.md`
+  is removed (it imported `agentic_data_engineer.validation`, which
+  `Multimodal` moved into the MCP server).
+- **Pipeline:** main's flow (prepare → agent → scratch → Croissant → copy
+  source data → package → processor check → provenance) with `Multimodal`'s
+  output format, augmentation audit and per-example guidance. Scratch handling
+  keeps `report.md`, `augmentation*.{csv,png}` and the `train/` / `test/` asset
+  folders. Provenance additionally records `options` (format, augmentation) and
+  the optional agent files.
+- **Sandbox:** both mounts combined. Compose files take `DATA_DIR_NAME` (main)
+  and `ADE_RUN_DIR` (Multimodal). `scripts/opencode start <key> <run-dir>
+  [data-dir-name]`, `scripts/pi run <key> <data-dir-name> <request-file>`. The
+  OpenCode harness starts the sandbox per run (Multimodal) and passes the data
+  folder name (main).
+- **Models:** main's provider catalog is the source of truth; the Docker model
+  configs were regenerated with `scripts/sync-models`. `opencode.json` keeps
+  Multimodal's `skills`, `mcp` and `skill` permission entries (sync-models
+  preserves non-model keys). OpenCode's default is main's
+  `kit/kit.deepseek-v4-flash`, not Multimodal's `mimo-v2.6-flash-free`.
+- **Examples:** union of both lists (19). Multimodal keys with spaces were
+  renamed to filesystem-safe keys, as main validates keys:
+  `Vale - Semantic Terrain Segmentation` → `vale-semantic-terrain-segmentation`,
+  `Workpieces image dataset` → `workpieces-image-dataset`.
+- **Retriever:** one class for all three cases: configured local folder,
+  packaged metadata (`metadata_resource`, with reuse of an earlier download),
+  or URL. The record sidecar name is dcat-ap-hub's `dcat-ap-metadata.jsonld`
+  (Multimodal used `dcat-metadata.jsonld`).
+- **Agent runtime:** one requirements file (`docker/processor/requirements.txt`)
+  for both agent images and the processor check, now including Pillow; the
+  processor image also gets `ffmpeg`.
+- **Dependencies:** no `opencode` extra any more (main); `kagglehub` and
+  `pandas-stubs` added (Multimodal). `uv.lock` regenerated.
+
+## Open decisions
+
+1. **Augmentation vs. `process()`.** Augmented training rows come from the
+   agent, not from `process()`, so the processor check compares only the test
+   manifest for augmented runs and records `train.*` under `not_checked`. The
+   published `train.csv` (augmented) and `Dataset.process()` output
+   (unaugmented) therefore differ. Options: move seeded augmentation into
+   `process()`; publish only the unaugmented split; or publish augmentation as
+   a separate artifact.
+2. **Parquet and dcat-ap-hub.** The hub requires `train.csv` / `test.csv`
+   (`SPLIT_FILES`). Parquet runs pass the pipeline's own check but cannot be
+   re-processed by `Dataset.process()`. Extend the hub, or drop
+   `--output-format parquet`?
+3. **Copying source data for large media datasets.** Main copies the full raw
+   dataset into `<run>/data/` for packaging. For image / audio datasets this
+   doubles disk use per run. Hard links or a reference instead of a copy?
+4. **Pi and the MCP server.** Pi still has no access to the validation tools,
+   while the skill prompts lean on them. Connect Pi, or keep in-sandbox
+   validation for Pi?
+5. **Default model for OpenCode.** Main uses `kit/kit.deepseek-v4-flash`;
+   Multimodal had switched to `opencode/mimo-v2.6-flash-free`.
+6. **Pillow pin.** Pillow is unpinned in `docker/processor/requirements.txt`;
+   pin it like the other packages.
+7. **Naming leftovers.** `parser_validation.py` / `test_parser_interface` still
+   say "parser" and do not check `process()`.
+8. **Default harness wording.** Main's README said Pi was the default; the
+   code default is OpenCode. The merged README says OpenCode.
+
+## Migration notes
+
+- Local data of renamed examples: move `data/Workpieces image dataset/` to
+  `data/workpieces-image-dataset/Workpieces image dataset/` (and likewise for
+  Vale) so the earlier download is reused, or run with `--force-download`.
+- Old run folders contain `parser.py`; new runs produce `processor.py`.
+- Start the MCP server (`./scripts/mcp start`) before OpenCode runs.
+
+## Verified so far
+
+- `uv run python -m unittest discover -s tests`: 91 tests pass, 4 Docker
+  integration tests skipped (`ADE_DOCKER_TESTS=1` runs them).
+- `uv run --project mcp_server python -m unittest discover -s mcp_server/tests`:
+  106 tests pass.
+- Compose files parse; launcher scripts pass `sh -n`; the composed system
+  prompt has no unresolved placeholders for CSV/Parquet × with/without
+  augmentation.
+
+Not yet verified: a real end-to-end agent run (tabular and non-tabular), the
+Docker processor check with copied media assets, and the Docker image builds.

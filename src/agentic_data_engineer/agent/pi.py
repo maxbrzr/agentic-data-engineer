@@ -12,6 +12,7 @@ from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
+from ..augmentation_output import augmentation_audit_error
 from ..contracts import (
     AGENT_LOG_NAME,
     AGENT_TRANSCRIPT_NAME,
@@ -25,7 +26,6 @@ from .provider_env import require_provider_environment
 CommandRunner = Callable[..., Any]
 Sleeper = Callable[[float], None]
 
-REQUIRED_OUTPUTS = ("processor.py", "train.csv", "test.csv")
 TRANSIENT_PROVIDER_MARKERS = (
     "no provider available",
     "rate limit",
@@ -42,7 +42,6 @@ TRANSIENT_PROVIDER_MARKERS = (
     "status code: 503",
     "status code: 504",
 )
-
 
 @dataclass(frozen=True, slots=True)
 class PiSettings:
@@ -105,7 +104,7 @@ class PiHarness:
         event_chunks: list[str] = []
         run_id: str | None = None
         message_id: str | None = None
-        missing = self._missing_outputs(request.output_dir)
+        missing = self._missing_outputs(request)
 
         for continuation in range(self.settings.max_continuations + 1):
             prompt = (
@@ -145,7 +144,7 @@ class PiHarness:
             )
             run_id = parsed_id or run_id
             message_id = parsed_message_id or message_id
-            missing = self._missing_outputs(request.output_dir)
+            missing = self._missing_outputs(request)
             if not missing:
                 break
             if continuation < self.settings.max_continuations:
@@ -500,8 +499,20 @@ class PiHarness:
             raise ValueError(f"Dataset folder {data_dir} is not inside {data_root}") from exc
 
     @staticmethod
-    def _missing_outputs(output_dir: Path) -> list[str]:
-        return [name for name in REQUIRED_OUTPUTS if not (output_dir / name).is_file()]
+    def _missing_outputs(request: AgentRequest) -> list[str]:
+        missing = [
+            name
+            for name in request.required_outputs
+            if not (request.output_dir / name).is_file()
+        ]
+        if request.data_augmentation:
+            error = augmentation_audit_error(request.output_dir)
+            if error:
+                missing.append(
+                    f"{error}; export the augmented observations in the train manifest "
+                    "and record them in augmentation.csv"
+                )
+        return missing
 
     @staticmethod
     def _continuation_prompt(output_dir: Path, missing: list[str]) -> str:
@@ -510,8 +521,8 @@ class PiHarness:
             f"the host could see these required artifacts in {output_dir}: "
             f"{missing}. Do not restart exploration and do not read complete raw "
             "tables with the read tool. Create the missing artifacts, run the "
-            "required validations, and verify processor.py, train.csv, and test.csv "
-            "exist before finishing."
+            "required validations, and verify that all of these artifacts exist "
+            "before finishing."
         )
 
     @staticmethod

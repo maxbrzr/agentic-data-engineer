@@ -94,6 +94,52 @@ class CroissantBakerMetadataGeneratorTests(unittest.TestCase):
                 {record_set["name"] for record_set in generated["recordSet"]},
             )
 
+    def test_mixed_column_with_late_text_values_is_valid_text(self):
+        # Regression: the numeric-type check sampled only the first 1000 rows,
+        # so a column with text values further down was flagged as numeric.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            data_dir = root / "data"
+            output_dir = root / "output"
+            data_dir.mkdir()
+            output_dir.mkdir()
+            metadata = {
+                "@graph": [
+                    {"@type": "dcat:Distribution", "dct:license": "cc-by-4.0"},
+                    {
+                        "@type": "dcat:Dataset",
+                        "dct:title": "Mixed Codes",
+                        "dct:description": "Prepared records with mixed codes.",
+                        "dct:creator": {"foaf:name": "Test Creator"},
+                        "dct:issued": {"@value": "2026-01-02"},
+                        "dct:identifier": "10.1234/mixed",
+                    },
+                ]
+            }
+            (data_dir / "dcat-ap-metadata.jsonld").write_text(
+                json.dumps(metadata),
+                encoding="utf-8",
+            )
+            codes = [str(i % 20) for i in range(1200)] + ["A", "B"] * 100
+            rows = "".join(f"{i % 7}.5,{code},{i % 2}\n" for i, code in enumerate(codes))
+            for name in ("train.csv", "test.csv"):
+                (output_dir / name).write_text(
+                    "feature,code,target\n" + rows,
+                    encoding="utf-8",
+                )
+            spec = DatasetSpec("mixed", "Mixed Codes", "https://example.test/mixed")
+            dataset = RetrievedDataset(spec, data_dir, spec.title)
+
+            result = CroissantBakerMetadataGenerator().generate(dataset, output_dir)
+
+            generated = json.loads(result.path.read_text(encoding="utf-8"))
+            types = {
+                field["name"].split("/")[-1]: field["dataType"]
+                for record_set in generated["recordSet"]
+                for field in record_set["field"]
+            }
+            self.assertEqual("sc:Text", types["code"])
+
     def test_missing_split_fails_before_baker_runs(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()

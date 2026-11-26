@@ -1,3 +1,4 @@
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -10,20 +11,34 @@ from .catalog import validate_dataset_key
 
 DatasetFactory = Callable[[str], Any]
 LocalDatasetFactory = Callable[[Path], Any]
+FileDatasetFactory = Callable[[Path], Any]
 
 
 class DcatApHubRetriever:
-    """Retrieve a DCAT-AP dataset through dcat-ap-hub."""
+    """
+    Retrieve a DCAT-AP dataset through dcat-ap-hub.
+
+    A spec is resolved in this order:
+
+    1. ``local_dir_name``: an existing folder below the data root that already
+       holds the hub's metadata sidecar (configured local examples);
+    2. ``metadata_resource``: a DCAT-AP record shipped with this package
+       (``retrieval/metadata/*.jsonld``); an earlier download below
+       ``data/<key>/`` is reused unless ``force`` is set;
+    3. otherwise the record at ``spec.url`` (catalog server or ``--url``).
+    """
 
     def __init__(
         self,
         *,
         dataset_factory: DatasetFactory = Dataset.from_url,
         local_dataset_factory: LocalDatasetFactory = Dataset.from_directory,
+        file_dataset_factory: FileDatasetFactory = Dataset.from_file,
         verbose: bool = True,
     ) -> None:
         self._dataset_factory = dataset_factory
         self._local_dataset_factory = local_dataset_factory
+        self._file_dataset_factory = file_dataset_factory
         self._verbose = verbose
 
     def retrieve(
@@ -35,6 +50,7 @@ class DcatApHubRetriever:
     ) -> RetrievedDataset:
         destination_root = Path(destination_root).expanduser().resolve()
         validate_dataset_key(spec.key)
+        metadata_resource = self._metadata_resource(spec)
         if spec.local_dir_name:
             data_dir = (destination_root / spec.local_dir_name).resolve()
             if data_dir.parent != destination_root or not data_dir.is_dir():
@@ -50,7 +66,17 @@ class DcatApHubRetriever:
         else:
             data_dir = destination_root / spec.key
             data_dir.mkdir(parents=True, exist_ok=True)
-            dataset = self._dataset_factory(spec.url)
+            existing = (
+                None
+                if force or metadata_resource is None
+                else self._existing_dataset_dir(data_dir)
+            )
+            if existing is not None:
+                dataset = self._local_dataset_factory(existing)
+            elif metadata_resource is not None:
+                dataset = self._file_dataset_factory(metadata_resource)
+            else:
+                dataset = self._dataset_factory(spec.url)
             collection = dataset.download(
                 data_dir=data_dir,
                 force=force,
@@ -63,6 +89,9 @@ class DcatApHubRetriever:
                 f"dcat-ap-hub returned a data path outside the dataset directory: "
                 f"{collection_root}"
             )
+        if metadata_resource is not None and not (collection_root / METADATA_FILENAME).is_file():
+            # Keep the record next to the data, as for catalog downloads.
+            shutil.copyfile(metadata_resource, collection_root / METADATA_FILENAME)
         files = tuple(
             sorted(
                 (
@@ -95,3 +124,40 @@ class DcatApHubRetriever:
             metadata_title=metadata_title,
             files=files,
         )
+
+    @staticmethod
+    def _existing_dataset_dir(data_dir: Path) -> Path | None:
+        """Find one unambiguous earlier download without contacting its URL."""
+        if (data_dir / METADATA_FILENAME).is_file():
+            return data_dir
+
+        metadata_roots = sorted(
+            path.parent
+            for path in data_dir.glob(f"*/{METADATA_FILENAME}")
+            if path.is_file()
+        )
+        if len(metadata_roots) == 1:
+            return metadata_roots[0]
+        if len(metadata_roots) > 1:
+            roots = ", ".join(path.name for path in metadata_roots)
+            raise ValueError(
+                f"Multiple local dataset directories found below {data_dir}: "
+                f"{roots}. Keep one collection or use --force-download."
+            )
+        return None
+
+    @staticmethod
+    def _metadata_resource(spec: DatasetSpec) -> Path | None:
+        if spec.metadata_resource is None:
+            return None
+        package_root = Path(__file__).resolve().parent
+        resource = (package_root / spec.metadata_resource).resolve()
+        if resource != package_root and package_root not in resource.parents:
+            raise ValueError(
+                f"Metadata resource escapes the retrieval package: {resource}."
+            )
+        if not resource.is_file():
+            raise FileNotFoundError(
+                f"Dataset metadata resource does not exist: {resource}."
+            )
+        return resource

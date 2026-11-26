@@ -154,11 +154,27 @@ class CatalogAndRetrievalTests(unittest.TestCase):
             get_example("predictive-maintenance-engine-data").url,
         )
 
+    def test_multimodal_examples_have_safe_keys_and_metadata(self):
+        for key in (
+            "copper-rings-insertion-attempts",
+            "vale-semantic-terrain-segmentation",
+            "printed-paper-scratches",
+            "bearing",
+            "machine-predictive-maintenance-classification",
+            "workpieces-image-dataset",
+        ):
+            spec = get_example(key)
+            self.assertEqual(key, validate_dataset_key(spec.key))
+            if spec.metadata_resource is not None:
+                self.assertIsNotNone(DcatApHubRetriever._metadata_resource(spec))
+
     def test_examples_are_records_on_the_catalog_server(self):
         portals = {"darus", "huggingface", "kaggle", "zenodo"}
         for example in list_examples():
             # Downloaded by dcat-ap-hub, not read from a hand-made folder.
             self.assertIsNone(example.local_dir_name, example.key)
+            if not example.url.startswith(f"{CATALOG_URL}/"):
+                continue  # multimodal examples, see the next test
             portal, slug = example.url.removeprefix(f"{CATALOG_URL}/").split("/")
             self.assertIn(portal, portals, example.key)
             self.assertRegex(slug, r"^[a-z0-9-]+$", example.key)
@@ -388,7 +404,7 @@ class PipelineArchitectureTests(unittest.TestCase):
                 request.output_dir.parent,
             )
             self.assertIn("provider-a__model-a", request.output_dir.name)
-            self.assertEqual("System prompt", request.system_prompt)
+            self.assertEqual(config.load_system_prompt(), request.system_prompt)
             self.assertIn(str(request.dataset.data_dir), request.task_prompt)
             self.assertIn("do not create or edit that file", request.task_prompt)
             self.assertEqual("fake-metadata", result.metadata.generator)
@@ -485,7 +501,12 @@ class PipelineArchitectureTests(unittest.TestCase):
                 processor_node["dct:conformsTo"],
             )
             self.assertEqual(
-                {"checker": "fake-processor-check", "reproduced": ["test.csv", "train.csv"], "runtime": "fake"},
+                {
+                    "checker": "fake-processor-check",
+                    "reproduced": ["test.csv", "train.csv"],
+                    "not_checked": [],
+                    "runtime": "fake",
+                },
                 package["processor_check"],
             )
 
@@ -503,6 +524,119 @@ class PipelineArchitectureTests(unittest.TestCase):
             self.assertTrue((output_dir / "processor.py").is_file())
             self.assertTrue((output_dir / ".pi-sessions").is_dir())
             self.assertEqual([], DataEngineeringPipeline.move_scratch_files(output_dir))
+
+    def test_scratch_keeps_multimodal_deliverables(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir)
+            for name in (
+                "processor.py", "train.parquet", "test.parquet", "report.md",
+                "augmentation.csv", "train.csv", "helper.py",
+            ):
+                (output_dir / name).write_text("x", encoding="utf-8")
+            for name in ("train", "test", "tmp_assets"):
+                (output_dir / name).mkdir()
+
+            moved = DataEngineeringPipeline.move_scratch_files(
+                output_dir, output_format="parquet"
+            )
+
+            # train.csv is not a deliverable when the format is parquet.
+            self.assertEqual(["helper.py", "tmp_assets", "train.csv"], moved)
+            for name in ("report.md", "augmentation.csv", "train", "test", "train.parquet"):
+                self.assertTrue((output_dir / name).exists(), name)
+
+    def test_augmented_run_checks_only_the_test_manifest(self):
+        class AugmentingHarness(FakeHarness):
+            def run(self, request, model):
+                result = super().run(request, model)
+                (request.output_dir / "augmentation.csv").write_text(
+                    "source,derived\na,b\n", encoding="utf-8"
+                )
+                return result
+
+        checker = FakeProcessorChecker()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            prompt = root / "agent.md"
+            prompt.write_text("System prompt", encoding="utf-8")
+            (root / "augmentation.md").write_text("Augment.", encoding="utf-8")
+            pipeline = DataEngineeringPipeline(
+                retriever=FakeRetriever(),
+                harness=AugmentingHarness(),
+                metadata_generator=FakeMetadataGenerator(),
+                processor_checker=checker,
+                config=PipelineConfig(
+                    workspace_root=root,
+                    prompt_path=prompt,
+                    model=ModelConfig("provider", "model"),
+                    data_augmentation=True,
+                ),
+            )
+
+            result = pipeline.run_spec(TCM_SPEC)
+
+            self.assertEqual(["test.csv"], list(checker.calls[0][1]))
+            provenance = json.loads(result.provenance_path.read_text(encoding="utf-8"))
+            check = provenance["source_data"]["dataset_package"]["processor_check"]
+            self.assertEqual(["train.csv"], check["not_checked"])
+            self.assertIn("augmentation.csv", provenance["artifacts"])
+            self.assertTrue(provenance["options"]["data_augmentation"])
+
+    def test_augmented_run_without_audit_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            prompt = root / "agent.md"
+            prompt.write_text("System prompt", encoding="utf-8")
+            (root / "augmentation.md").write_text("Augment.", encoding="utf-8")
+            pipeline = DataEngineeringPipeline(
+                retriever=FakeRetriever(),
+                harness=FakeHarness(),
+                metadata_generator=FakeMetadataGenerator(),
+                processor_checker=FakeProcessorChecker(),
+                config=PipelineConfig(
+                    workspace_root=root,
+                    prompt_path=prompt,
+                    model=ModelConfig("provider", "model"),
+                    data_augmentation=True,
+                ),
+            )
+            with self.assertRaisesRegex(ValueError, "augmentation.csv is missing"):
+                pipeline.run_spec(TCM_SPEC)
+
+    def test_retriever_downloads_from_packaged_metadata_and_reuses_it(self):
+        calls = []
+
+        class Collection:
+            def __init__(self, root):
+                self.root = root
+
+            def __iter__(self):
+                return iter((SimpleNamespace(path=self.root / "img.png"),))
+
+        class FileDataset:
+            title = "From packaged record"
+
+            def download(self, *, data_dir, force, verbose):
+                target = data_dir / "Package"
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "img.png").write_bytes(b"png")
+                return Collection(target)
+
+        spec = get_example("bearing")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            retriever = DcatApHubRetriever(
+                dataset_factory=lambda _url: self.fail("URL fetch was used"),
+                file_dataset_factory=lambda path: calls.append(("file", path)) or FileDataset(),
+                local_dataset_factory=lambda path: calls.append(("dir", path)) or FileDataset(),
+                verbose=False,
+            )
+            first = retriever.retrieve(spec, root)
+            self.assertTrue((first.data_dir / "dcat-ap-metadata.jsonld").is_file())
+            retriever.retrieve(spec, root)
+
+        self.assertEqual("file", calls[0][0])
+        self.assertEqual(("dir", root / "bearing" / "Package"), calls[1])
 
     def test_pipeline_runs_url_derived_spec(self):
         retriever = FakeRetriever()
@@ -706,7 +840,7 @@ class OpencodeAdapterTests(unittest.TestCase):
                 self.chat_calls.append((session_id, kwargs))
                 for name in ("processor.py", "train.csv", "test.csv"):
                     (artifact_dir / name).write_text("generated\n", encoding="utf-8")
-                return SimpleNamespace(id="message-1")
+                return SimpleNamespace(id="message-1", **kwargs["extra_body"]["model"])
 
             def messages(self, _session_id):
                 return []
@@ -736,7 +870,7 @@ class OpencodeAdapterTests(unittest.TestCase):
             model = ModelConfig(
                 provider_id="provider-x",
                 model_id="model-y",
-                parameters={"temperature": 0},
+                parameters={"temperature": 0, "model": {"modelID": "wrong"}},
             )
             harness = OpencodeHarness(
                 OpencodeSettings(
@@ -755,7 +889,14 @@ class OpencodeAdapterTests(unittest.TestCase):
             self.assertEqual("session-1", session_id)
             self.assertEqual("provider-x", chat["provider_id"])
             self.assertEqual("model-y", chat["model_id"])
-            self.assertEqual({"temperature": 0}, chat["extra_body"])
+            self.assertEqual(
+                {
+                    "temperature": 0,
+                    "model": {"providerID": "provider-x", "modelID": "model-y"},
+                    "agent": "build",
+                },
+                chat["extra_body"],
+            )
             self.assertTrue((output_dir / "agent_transcript.md").is_file())
 
     def test_adapter_continues_idle_session_until_outputs_exist(self):
@@ -777,7 +918,7 @@ class OpencodeAdapterTests(unittest.TestCase):
                             "generated\n",
                             encoding="utf-8",
                         )
-                return SimpleNamespace(id=f"message-{len(self.chat_calls)}")
+                return SimpleNamespace(id=f"message-{len(self.chat_calls)}", **kwargs["extra_body"]["model"])
 
             def messages(self, _session_id):
                 return []
@@ -834,7 +975,7 @@ class OpencodeAdapterTests(unittest.TestCase):
 
             def chat(self, session_id, **kwargs):
                 self.chat_calls.append((session_id, kwargs))
-                return SimpleNamespace(id="incomplete")
+                return SimpleNamespace(id="incomplete", **kwargs["extra_body"]["model"])
 
             def messages(self, _session_id):
                 return []
@@ -899,7 +1040,7 @@ class OpencodeAdapterTests(unittest.TestCase):
                     return SimpleNamespace(id=None)
                 for name in ("processor.py", "train.csv", "test.csv"):
                     (artifact_dir / name).write_text("generated\n", encoding="utf-8")
-                return SimpleNamespace(id="retried-message")
+                return SimpleNamespace(id="retried-message", **kwargs["extra_body"]["model"])
 
             def messages(self, _session_id):
                 error = (
@@ -976,7 +1117,7 @@ class OpencodeAdapterTests(unittest.TestCase):
             def chat(self, _session_id, **_kwargs):
                 for name in ("processor.py", "train.csv", "test.csv"):
                     (artifact_dir / name).write_text("generated\n", encoding="utf-8")
-                return SimpleNamespace(id="message")
+                return SimpleNamespace(id="message", **_kwargs["extra_body"]["model"])
 
             def messages(self, _session_id):
                 return []
@@ -1032,12 +1173,12 @@ class OpencodeAdapterTests(unittest.TestCase):
             root = Path(temp_dir).resolve()
             marker.update(
                 {
-                    "example_key": "tcm-predictive-maintenance",
+                    "example_key": "machine-predictive-maintenance-classification",
                     "data_root": str(
-                        root / "data" / "tcm-predictive-maintenance"
+                        root / "data" / "machine-predictive-maintenance-classification"
                     ),
                     "output_dir": str(
-                        root / "output" / "tcm-predictive-maintenance"
+                        root / "output" / "machine-predictive-maintenance-classification"
                     ),
                     "data_read_only": True,
                     "output_writable": True,
@@ -1061,7 +1202,7 @@ class OpencodeAdapterTests(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 ValueError,
-                r"container example is 'tcm-predictive-maintenance'.*"
+                r"container example is 'machine-predictive-maintenance-classification'.*"
                 r"start chemical-process-safety",
             ):
                 harness.run(request, ModelConfig("provider", "model"))

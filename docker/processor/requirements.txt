@@ -4,5 +4,7 @@
 numpy==2.5.1
 openpyxl==3.1.5
 pandas==3.0.5
+# Multimodal branch: image handling. Unpinned there; pin before merging to main.
+pillow
 pyarrow==25.0.0
 scikit-learn==1.9.0

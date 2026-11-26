@@ -8,10 +8,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from .augmentation_output import (
+    AUGMENTATION_AUDIT_NAME,
+    AUGMENTATION_PREVIEW_NAME,
+    augmentation_audit_error,
+)
 from .config import PipelineConfig
 from .contracts import (
     AGENT_LOG_NAME,
+    AGENT_REPORT_NAME,
     AGENT_TRANSCRIPT_NAME,
+    PROCESSOR_FILENAME,
     AgentHarness,
     AgentRequest,
     DatasetMetadataGenerator,
@@ -20,23 +27,22 @@ from .contracts import (
     PipelineRunResult,
     ProcessorChecker,
     RetrievedDataset,
+    split_file_names,
 )
 from .retrieval import get_example, list_examples
 
 from dcat_ap_hub import add_processor, ai_ready_record
 from dcat_ap_hub.metadata.constants import (
     METADATA_FILENAME,
-    PROCESSOR_FILENAME,
     SOURCES_MANIFEST,
-    SPLIT_FILES,
 )
 from dcat_ap_hub.metadata.transfer import read_sources_manifest
 
 SOURCE_DATA_DIR_NAME = "data"
 SCRATCH_DIR_NAME = "scratch"
 DATASET_METADATA_NAME = METADATA_FILENAME
-# Artifacts every successful agent run must leave in its output directory.
-REQUIRED_AGENT_OUTPUTS = (PROCESSOR_FILENAME, *SPLIT_FILES)
+# Directories the skills export model-input and annotation assets into.
+SPLIT_ASSET_DIRS = ("train", "test")
 
 
 class DataEngineeringPipeline:
@@ -96,15 +102,28 @@ class DataEngineeringPipeline:
         output_dir = self._create_run_output_dir(spec.key)
         provenance_path = output_dir / "provenance.json"
         provenance_path.unlink(missing_ok=True)
+        output_format = self.config.output_format
         request = AgentRequest(
             dataset=retrieved,
             output_dir=output_dir,
             system_prompt=self.config.load_system_prompt(),
-            task_prompt=self._build_task_prompt(retrieved.data_dir, output_dir),
+            data_augmentation=self.config.data_augmentation,
+            output_format=output_format,
+            task_prompt=self._build_task_prompt(
+                retrieved.data_dir,
+                output_dir,
+                guidance=self.config.load_example_guidance(spec.key),
+                output_format=output_format,
+            ),
         )
         agent_result = self.harness.run(request, self.config.model)
-        self._require_agent_outputs(output_dir, agent_result.run_id)
-        scratch = self.move_scratch_files(output_dir)
+        self._require_agent_outputs(
+            output_dir,
+            agent_result.run_id,
+            data_augmentation=self.config.data_augmentation,
+            required_outputs=request.required_outputs,
+        )
+        scratch = self.move_scratch_files(output_dir, output_format=output_format)
         metadata_result = self.metadata_generator.generate(retrieved, output_dir)
         # Copied only after the agent and metadata steps, so the agent never
         # gets a writable copy of the raw data.
@@ -116,13 +135,18 @@ class DataEngineeringPipeline:
         )
         package = self.build_dataset_package(output_dir, retrieved.spec)
         # Fails the run unless dcat-ap-hub would reproduce the exported split.
+        train_name, test_name = split_file_names(output_format)
+        # Augmented training rows are produced by the agent, not by process()
+        # (see the augmentation skills), so only the test manifest is compared.
+        expected = (test_name,) if self.config.data_augmentation else (train_name, test_name)
         check = self.processor_checker.check(
             output_dir / SOURCE_DATA_DIR_NAME,
-            {name: output_dir / name for name in SPLIT_FILES},
+            {name: output_dir / name for name in expected},
         )
         package["processor_check"] = {
             "checker": check.checker,
             "reproduced": sorted(check.sha256),
+            "not_checked": sorted({train_name, test_name} - set(expected)),
             "runtime": check.runtime,
         }
         source_data["dataset_package"] = package
@@ -158,18 +182,25 @@ class DataEngineeringPipeline:
         )
 
     @staticmethod
-    def _build_task_prompt(data_dir, output_dir) -> str:
-        return (
+    def _build_task_prompt(
+        data_dir, output_dir, *, guidance: str = "", output_format: str = "csv"
+    ) -> str:
+        train_name, test_name = split_file_names(output_format)
+        prompt = (
             "Follow the system instructions completely. "
             f"The read-only local dataset is in {data_dir}. "
             f"Write every generated artifact to {output_dir}. "
             f"Analyze the dataset, create the reusable processor at {output_dir / PROCESSOR_FILENAME}, "
-            "run all applicable tabular validations, and export validated train/test "
-            "splits. The pipeline generates and validates croissant.json after your run; "
-            "do not create or edit that file. Do not report success unless processor.py, "
-            "train.csv, and test.csv exist, process() in processor.py reproduces them, "
-            "and every applicable tabular validation passes."
+            "run every validation required by the system instructions and the loaded "
+            f"skill, and export validated train/test splits as {train_name} and {test_name}. "
+            "The pipeline generates and validates croissant.json after your run; "
+            f"do not create or edit that file. Do not report success unless {PROCESSOR_FILENAME}, "
+            f"{train_name}, and {test_name} exist, process() in {PROCESSOR_FILENAME} "
+            "reproduces them, and every applicable validation passes."
         )
+        if guidance.strip():
+            prompt += "\n\nDataset-specific guidance:\n" + guidance.strip()
+        return prompt
 
     def _create_run_output_dir(self, example_key: str) -> Path:
         timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -186,11 +217,17 @@ class DataEngineeringPipeline:
         return (component or "unnamed")[:80]
 
     @staticmethod
-    def _require_agent_outputs(output_dir, run_id: str) -> None:
+    def _require_agent_outputs(
+        output_dir,
+        run_id: str,
+        *,
+        data_augmentation: bool = False,
+        required_outputs: tuple[str, ...] = (PROCESSOR_FILENAME, "train.csv", "test.csv"),
+    ) -> None:
         """Reject harness completion unless required artifacts reached the host."""
         missing = [
             name
-            for name in REQUIRED_AGENT_OUTPUTS
+            for name in required_outputs
             if not (output_dir / name).is_file()
         ]
         if missing:
@@ -204,6 +241,10 @@ class DataEngineeringPipeline:
                 "define the module-level process(data_dir, output_dir) function "
                 "required by dcat-ap-hub."
             )
+        if data_augmentation:
+            error = augmentation_audit_error(output_dir)
+            if error:
+                raise ValueError(f"Augmentation is enabled, but {error}.")
 
     @staticmethod
     def _defines_process(processor_path: Path) -> bool:
@@ -220,7 +261,7 @@ class DataEngineeringPipeline:
         )
 
     @staticmethod
-    def move_scratch_files(output_dir: Path) -> list[str]:
+    def move_scratch_files(output_dir: Path, *, output_format: str = "csv") -> list[str]:
         """
         Move files the agent left besides its deliverables into ``scratch/``.
 
@@ -228,7 +269,12 @@ class DataEngineeringPipeline:
         state (``.pi-sessions`` …) stays where it is. Returns the moved names.
         """
         declared = {
-            *REQUIRED_AGENT_OUTPUTS,
+            PROCESSOR_FILENAME,
+            *split_file_names(output_format),
+            *SPLIT_ASSET_DIRS,
+            AGENT_REPORT_NAME,
+            AUGMENTATION_AUDIT_NAME,
+            AUGMENTATION_PREVIEW_NAME,
             AGENT_LOG_NAME,
             AGENT_TRANSCRIPT_NAME,
             SOURCE_DATA_DIR_NAME,
@@ -361,8 +407,17 @@ class DataEngineeringPipeline:
             "message_id": agent_result.message_id,
         }
         artifacts: dict[str, dict] = {}
-        for name in REQUIRED_AGENT_OUTPUTS:
+        agent_files = (
+            PROCESSOR_FILENAME,
+            *split_file_names(self.config.output_format),
+            AGENT_REPORT_NAME,
+            AUGMENTATION_AUDIT_NAME,
+            AUGMENTATION_PREVIEW_NAME,
+        )
+        for name in agent_files:
             artifact_path = path.parent / name
+            if not artifact_path.is_file():
+                continue  # report and augmentation files are optional
             artifacts[name] = {
                 "producer_type": "agent",
                 **agent_identity,
@@ -402,6 +457,10 @@ class DataEngineeringPipeline:
                 "catalog_url": dataset.spec.url,
             },
             "agent_run": agent_identity,
+            "options": {
+                "output_format": self.config.output_format,
+                "data_augmentation": self.config.data_augmentation,
+            },
             "artifacts": artifacts,
             "source_data": source_data,
             # Files the agent left besides its deliverables, kept for diagnosis.

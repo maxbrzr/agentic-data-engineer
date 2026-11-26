@@ -7,6 +7,7 @@ output/
 .ipynb_checkpoints/
 .pytest_cache/
 
+run_comparison/
 __pycache__/
 *.py[cod]
 

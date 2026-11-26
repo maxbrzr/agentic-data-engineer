@@ -7,10 +7,12 @@ from typing import Any
 
 from opencode_ai import Opencode
 
+from ..augmentation_output import augmentation_audit_error
 from ..contracts import AGENT_LOG_NAME, AgentRequest, AgentRunResult, ModelConfig
 from .opencode_logging import save_session_messages, watch_session_events
 from .opencode_sandbox import (
     AttestationReader,
+    OpencodeSandboxManager,
     read_sandbox_attestation,
 )
 from .provider_env import provider_environment_name
@@ -18,7 +20,6 @@ from .provider_env import provider_environment_name
 ClientFactory = Callable[..., Any]
 Sleeper = Callable[[float], None]
 
-REQUIRED_OUTPUTS = ("processor.py", "train.csv", "test.csv")
 TRANSIENT_PROVIDER_MARKERS = (
     "no provider available",
     "rate limit",
@@ -74,11 +75,13 @@ class OpencodeHarness:
         client_factory: ClientFactory = Opencode,
         sleeper: Sleeper = sleep,
         attestation_reader: AttestationReader = read_sandbox_attestation,
+        sandbox_manager: OpencodeSandboxManager | None = None,
     ) -> None:
         self.settings = settings or OpencodeSettings()
         self._client_factory = client_factory
         self._sleeper = sleeper
         self._attestation_reader = attestation_reader
+        self._sandbox_manager = sandbox_manager
 
     @property
     def name(self) -> str:
@@ -86,13 +89,24 @@ class OpencodeHarness:
 
     def run(self, request: AgentRequest, model: ModelConfig) -> AgentRunResult:
         request.output_dir.mkdir(parents=True, exist_ok=True)
+        if self._sandbox_manager is not None:
+            # The container mounts only this run directory, so it is
+            # (re)started here, after the pipeline created the directory.
+            self._sandbox_manager.ensure(
+                request.dataset.spec.key,
+                request.output_dir,
+                data_dir_name=self._sandbox_manager.data_dir_name(
+                    request.dataset.data_dir
+                ),
+                required_provider=model.provider_id,
+            )
         if self.settings.require_sandbox_preflight:
             self._validate_sandbox(request, model)
         client = self._client_factory(base_url=self.settings.base_url)
         session = client.session.create()
         response: Any = None
         event_attempt = 0
-        missing = self._missing_outputs(request.output_dir)
+        missing = self._missing_outputs(request)
 
         try:
             for continuation in range(self.settings.max_continuations + 1):
@@ -126,7 +140,17 @@ class OpencodeHarness:
                             system=request.system_prompt,
                             timeout=self.settings.timeout_seconds,
                             parts=[{"type": "text", "text": prompt}],
-                            extra_body=dict(model.parameters) or None,
+                            extra_body={
+                                **dict(model.parameters),
+                                "model": {
+                                    "providerID": model.provider_id,
+                                    "modelID": model.model_id,
+                                },
+                                "agent": (
+                                    "build" if self.settings.mode == "Agent"
+                                    else self.settings.mode
+                                ),
+                            },
                         )
                         provider_error = self._latest_provider_error(
                             client,
@@ -134,6 +158,7 @@ class OpencodeHarness:
                         )
                         if provider_error:
                             raise _SessionProviderError(provider_error)
+                        self._validate_response_model(response, model)
                     except Exception as exc:
                         self._join_watcher(watcher)
                         if (
@@ -157,7 +182,7 @@ class OpencodeHarness:
                         self._join_watcher(watcher)
                         break
 
-                missing = self._missing_outputs(request.output_dir)
+                missing = self._missing_outputs(request)
                 if not missing:
                     break
                 if continuation < self.settings.max_continuations:
@@ -195,7 +220,9 @@ class OpencodeHarness:
         return AgentRunResult(
             harness=self.name,
             run_id=str(session.id),
-            message_id=str(getattr(response, "id", "")) or None,
+            message_id=str(self._response_field(
+                self._response_info(response), "id"
+            ) or "") or None,
             output_dir=request.output_dir,
             artifacts=artifacts,
             metadata=metadata,
@@ -220,7 +247,7 @@ class OpencodeHarness:
                 "OpenCode sandbox preflight failed before an agent session was "
                 "created. The localhost sandbox attestation endpoint did not "
                 "expose a valid mount marker. Start the matching container with "
-                f"`./scripts/opencode start {expected_key}`."
+                f"`./scripts/opencode start {expected_key} {expected_output}`."
             ) from exc
 
         actual_key = marker.get("example_key")
@@ -271,8 +298,8 @@ class OpencodeHarness:
             raise ValueError(
                 "OpenCode sandbox preflight failed before an agent session was "
                 f"created: {details}. Reconfigure the container with "
-                f"`./scripts/opencode start {expected_key}` and rerun "
-                "the pipeline."
+                f"`./scripts/opencode start {expected_key} {expected_output}` "
+                "and rerun the pipeline."
             )
 
     @staticmethod
@@ -319,10 +346,51 @@ class OpencodeHarness:
             watcher.join(timeout=5)
 
     @staticmethod
-    def _missing_outputs(output_dir) -> list[str]:
-        return [
-            name for name in REQUIRED_OUTPUTS if not (output_dir / name).is_file()
+    def _response_field(value, key: str):
+        return value.get(key) if isinstance(value, dict) else getattr(value, key, None)
+
+    @classmethod
+    def _response_info(cls, response):
+        info = cls._response_field(response, "info")
+        return info if info is not None else response
+
+    @classmethod
+    def _validate_response_model(cls, response, model: ModelConfig) -> None:
+        info = cls._response_info(response)
+        provider = (
+            cls._response_field(info, "providerID")
+            or cls._response_field(info, "provider_id")
+        )
+        model_id = (
+            cls._response_field(info, "modelID")
+            or cls._response_field(info, "model_id")
+        )
+        if provider is None or model_id is None:
+            raise ValueError(
+                "OpenCode response did not identify the actual provider/model; "
+                "cannot verify the requested model was used."
+            )
+        if (provider, model_id) != (model.provider_id, model.model_id):
+            raise ValueError(
+                f"OpenCode model mismatch: requested {model.provider_id}/{model.model_id}, "
+                f"but the server used {provider}/{model_id}."
+            )
+
+    @staticmethod
+    def _missing_outputs(request: AgentRequest) -> list[str]:
+        missing = [
+            name
+            for name in request.required_outputs
+            if not (request.output_dir / name).is_file()
         ]
+        if request.data_augmentation:
+            error = augmentation_audit_error(request.output_dir)
+            if error:
+                missing.append(
+                    f"{error}; export the augmented observations in the train manifest "
+                    "and record them in augmentation.csv"
+                )
+        return missing
 
     @staticmethod
     def _continuation_prompt(output_dir, missing: list[str]) -> str:
@@ -332,7 +400,7 @@ class OpencodeHarness:
             f"{missing}. Resume from the work already completed in this session; "
             "do not restart exploration and do not read complete raw tables with "
             "the read tool. Create the missing artifacts, run the required "
-            "validations, and verify processor.py, train.csv, and test.csv exist "
+            "validations, and verify that all of these artifacts exist "
             "before finishing."
         )
 

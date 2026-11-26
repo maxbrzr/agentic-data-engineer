@@ -67,5 +67,5 @@ class CliTests(unittest.TestCase):
             [("edge-ai-industrial-robot-motion", "retrieved-edge-ai-industrial-robot-motion")],
             pipeline.runs,
         )
-        # The sandbox starts only for the dataset that passed preparation.
-        self.assertEqual(1, sandbox.ensure.call_count)
+        # The OpenCode harness starts the sandbox per run directory, not the CLI.
+        sandbox.ensure.assert_not_called()

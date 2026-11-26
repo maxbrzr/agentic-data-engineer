@@ -19,3 +19,5 @@
 - add knowledge graph with examples, maybe curated benchmark examples, so we converge
 
 - analyze class balance, intended use, mldcat-ap support
+
+- (lars) kann man den description text der KI allianz noch irgendwie mit scrapen?
