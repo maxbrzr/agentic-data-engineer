@@ -89,6 +89,12 @@ is where we fix what does not fit yet before merging into `main`.
    OpenCode 2 deferred (see [opencode-v2.md](opencode-v2.md)).
 9. **Default harness wording.** Main's README said Pi was the default; the
    code default is OpenCode. The merged README says OpenCode.
+10. **Media assets in the run folder.** Decided for now: `process()` keeps
+    copying every referenced asset into `train/` and `test/`, so a run folder
+    is self-contained and the validators and dcat-ap-hub work unchanged. Cost:
+    each media run holds a full copy (1.1 GB for `bearing`). Revisit later with
+    manifests that point to the raw files instead (needs changes in the
+    validators, the skills and the hub interface).
 
 ## Migration notes
 
