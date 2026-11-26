@@ -811,8 +811,16 @@ class PipelineArchitectureTests(unittest.TestCase):
                 local_dataset_factory=lambda path: calls.append(("dir", path)) or FileDataset(),
                 verbose=False,
             )
+            (root / "bearing" / "Package").mkdir(parents=True)
+            (root / "bearing" / "Package" / "dcat-ap-sources.json").write_text(
+                json.dumps({"record": "/Users/someone/project/src/x.jsonld", "sources": [], "files": {}})
+            )
             first = retriever.retrieve(spec, root)
             self.assertTrue((first.data_dir / "dcat-ap-metadata.jsonld").is_file())
+            # No host path survives in the sidecar the agent reads.
+            sources = json.loads((first.data_dir / "dcat-ap-sources.json").read_text())
+            self.assertEqual(spec.url, sources["record"])
+            self.assertTrue(sources["record_file"].endswith("mimii-dg-bearing.jsonld"))
             retriever.retrieve(spec, root)
 
         self.assertEqual("file", calls[0][0])

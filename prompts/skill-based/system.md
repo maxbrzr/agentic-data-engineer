@@ -110,6 +110,8 @@ probe, test or work around them.
 | `dataset_dir` | read-only |
 | everything else (incl. the working directory `/workspace`) | read-only |
 
+- `output_dir` is writable and has room for a full copy of the dataset; there
+  is no need to test write access or check free disk space.
 - A write outside `output_dir` and `/tmp` fails with "Read-only file system".
   That is expected; do not look for another place to write.
 - Use `/tmp` only for small helper scripts and notes. Never copy the dataset or
@@ -396,7 +398,8 @@ schema.
   referenced model-input and annotation assets into its own `output_dir`. The
   manifests it writes must be byte-identical to your exports. Create your
   exports by calling `process(dataset_dir, output_dir)` itself, so there is
-  only one export path.
+  only one export path. Call it once, and again only after you change
+  `processor.py`: every call copies all assets.
   - Besides the raw files, possibly in sub-folders extracted from archives,
     `data_dir` then also contains `processor.py`, `dcat-ap-metadata.jsonld`,
     `dcat-ap-sources.json`, and the `output_dir` itself
@@ -498,7 +501,7 @@ Run the validators and checks named by the selected skill. In addition, always:
   changes recorded in `report.md`; check that no exported cell is empty or NaN
   and that gaps in descriptive metadata did not remove samples.
 - Check for cross-split leakage of duplicates and protected groups.
-- Do not run `process()` a second time into another folder to prove
+- Do not run `process()` again (into `output_dir` or another folder) to prove
   reproducibility; that would copy every asset again. After your run, the host
   runs `process()` (and `augment()`, if enabled) in an isolated container and
   rejects the run unless the manifests are byte-identical to yours.

@@ -1,5 +1,6 @@
 """Retrieve datasets through dcat-ap-hub: local folder, packaged record, or catalog URL."""
 
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -96,6 +97,8 @@ class DcatApHubRetriever:
         if metadata_resource is not None and not (collection_root / METADATA_FILENAME).is_file():
             # Keep the record next to the data, as for catalog downloads.
             shutil.copyfile(metadata_resource, collection_root / METADATA_FILENAME)
+        if metadata_resource is not None:
+            self._scrub_local_record(collection_root, spec)
         files = tuple(
             sorted(
                 (
@@ -149,6 +152,28 @@ class DcatApHubRetriever:
                 f"{roots}. Keep one collection or use --force-download."
             )
         return None
+
+    @staticmethod
+    def _scrub_local_record(collection_root: Path, spec: DatasetSpec) -> None:
+        """
+        Replace a local record path in the hub's sources manifest.
+
+        For a packaged record, dcat-ap-hub stores the absolute host path of the
+        ``.jsonld`` file as ``record``; the agent reads this sidecar, so the
+        host path would end up in its logs. It becomes the dataset's URL plus
+        the record's package-relative name.
+        """
+        path = collection_root / SOURCES_MANIFEST
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        record = manifest.get("record")
+        if not isinstance(record, str) or record.startswith(("http://", "https://")):
+            return
+        manifest["record"] = spec.url
+        manifest["record_file"] = f"agentic_data_engineer/retrieval/{spec.metadata_resource}"
+        path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     @staticmethod
     def _metadata_resource(spec: DatasetSpec) -> Path | None:

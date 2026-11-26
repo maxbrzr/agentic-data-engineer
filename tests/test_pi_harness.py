@@ -461,3 +461,53 @@ class PiResumeTests(unittest.TestCase):
             log = (request.output_dir / "agent.log").read_text(encoding="utf-8")
             self.assertTrue(log.startswith("first round\n"))
             self.assertIn("resuming the session with feedback", log)
+
+
+class PiLogTests(unittest.TestCase):
+    def test_log_keeps_needed_events_and_shortens_long_text(self):
+        big = "x" * 5000
+        assistant = {"role": "assistant", "responseId": "resp-1", "provider": "kit",
+                     "model": "m", "content": [{"type": "text", "text": "done"}]}
+        events = [
+            {"type": "session", "id": "s1"},
+            {"type": "message_start", "message": assistant},
+            {"type": "message_update", "assistantMessageEvent": {"type": "text_delta"}},
+            {"type": "tool_execution_end", "toolName": "read", "result": {"text": big}},
+            {"type": "message_end", "message": {"role": "toolResult", "content": big}},
+            {"type": "message_end", "message": assistant},
+            {"type": "turn_end", "message": assistant, "toolResults": [big]},
+            {"type": "agent_end", "messages": [assistant, big]},
+        ]
+        kept = [PiHarness._retained_log_line("stdout", json.dumps(e) + "\n") for e in events]
+        types = [json.loads(k)["type"] for k in kept if k]
+        self.assertEqual(["session", "tool_execution_end", "message_end", "agent_end"], types)
+        tool = json.loads(kept[3])
+        self.assertLess(len(tool["result"]["text"]), 2200)
+        self.assertIn("agent_transcript.md", tool["result"]["text"])
+        log = "".join(k for k in kept if k)
+        self.assertEqual(("s1", "resp-1"), PiHarness._parse_events(log)[:2])
+        self.assertEqual({("kit", "m")}, PiHarness._answering_models(log))
+
+
+class PiModelCheckTests(unittest.TestCase):
+    _request = PiHarnessTests._request
+
+    def test_answer_from_another_model_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            request = self._request(root)
+            (root / ".env").write_text("KIT_TOOLBOX_API_KEY=test\n", encoding="utf-8")
+
+            def runner(command, **kwargs):
+                for name in ("processor.py", "train.csv", "test.csv"):
+                    (request.output_dir / name).write_text("ok\n", encoding="utf-8")
+                events = "\n".join(json.dumps(e) for e in (
+                    {"type": "session", "id": "pi-session"},
+                    {"type": "message_end", "message": {
+                        "role": "assistant", "provider": "kit", "model": "other-model", "content": []}},
+                ))
+                return SimpleNamespace(returncode=0, stdout=events, stderr="")
+
+            harness = PiHarness(PiSettings(project_root=root), command_runner=runner)
+            with self.assertRaisesRegex(ValueError, "model mismatch.*kit/other-model"):
+                harness.run(request, ModelConfig("kit", "kit.deepseek-v4-flash"))

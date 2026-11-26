@@ -34,6 +34,14 @@ from .provider_env import require_provider_environment
 CommandRunner = Callable[..., Any]
 Sleeper = Callable[[float], None]
 
+# Pi events left out of agent.log: streaming deltas and repeated copies of
+# messages that message_end / tool_execution_end already carry.
+LOG_DROPPED_EVENTS = frozenset(
+    {"message_update", "tool_execution_update", "message_start", "turn_end"}
+)
+# Longer strings in agent.log are cut; the transcript keeps the full text.
+LOG_TEXT_LIMIT = 2000
+
 TRANSIENT_PROVIDER_MARKERS = (
     "no provider available",
     "rate limit",
@@ -50,6 +58,18 @@ TRANSIENT_PROVIDER_MARKERS = (
     "status code: 503",
     "status code: 504",
 )
+
+def _shorten(value: Any) -> Any:
+    """Cut every string longer than ``LOG_TEXT_LIMIT``, recursively."""
+    if isinstance(value, str) and len(value) > LOG_TEXT_LIMIT:
+        cut = len(value) - LOG_TEXT_LIMIT
+        return value[:LOG_TEXT_LIMIT] + f"… [{cut} more characters; full text in {AGENT_TRANSCRIPT_NAME}]"
+    if isinstance(value, dict):
+        return {key: _shorten(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_shorten(item) for item in value]
+    return value
+
 
 @dataclass(frozen=True, slots=True)
 class PiSettings:
@@ -195,6 +215,13 @@ class PiHarness:
             parsed_id, parsed_message_id, _ = self._parse_events(
                 completed.stdout or ""
             )
+            answered = self._answering_models(completed.stdout or "")
+            unexpected = answered - {(model.provider_id, model.model_id)}
+            if unexpected:
+                raise ValueError(
+                    f"Pi model mismatch: requested {model.provider_id}/{model.model_id}, "
+                    f"but {', '.join(f'{p}/{m}' for p, m in sorted(unexpected))} answered."
+                )
             run_id = parsed_id or run_id
             message_id = parsed_message_id or message_id
             missing = self._missing_outputs(request)
@@ -509,16 +536,32 @@ class PiHarness:
 
     @staticmethod
     def _retained_log_line(stream_name: str, line: str) -> str | None:
-        """Drop quadratic partial snapshots; final messages remain authoritative."""
+        """
+        Keep a compact JSON event log; the full session is in ``agent_transcript.md``.
+
+        Pi repeats every message and tool result in several events
+        (``message_start``, ``message_end``, ``turn_end``, ``agent_end``).
+        Only the events the harness needs are kept (session, tool calls and
+        results, assistant ``message_end``), with long strings cut to a preview.
+        """
         if stream_name != "stdout":
             return line
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             return line
-        if event.get("type") in {"message_update", "tool_execution_update"}:
+        if not isinstance(event, dict):
+            return line
+        event_type = event.get("type")
+        if event_type in LOG_DROPPED_EVENTS:
             return None
-        return line
+        if event_type == "agent_end":
+            return json.dumps({"type": "agent_end"}) + "\n"
+        if event_type == "message_end":
+            message = event.get("message")
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                return None  # user and tool-result messages repeat tool_execution_end
+        return json.dumps(_shorten(event), ensure_ascii=False) + "\n"
 
     @staticmethod
     def _display_value(value: Any, *, limit: int = 800) -> str:
@@ -611,8 +654,10 @@ class PiHarness:
             message = event.get("message")
             if not isinstance(message, dict) or message.get("role") != "assistant":
                 continue
-            if isinstance(message.get("id"), str):
-                message_id = message["id"]
+            # Pi 1.x calls it responseId (the provider's response id).
+            identifier = message.get("id") or message.get("responseId")
+            if isinstance(identifier, str):
+                message_id = identifier
             text_parts: list[str] = []
             content = message.get("content", [])
             if isinstance(content, str):
@@ -628,6 +673,25 @@ class PiHarness:
             if text_parts:
                 final_text = "\n".join(text_parts)
         return run_id, message_id, final_text
+
+    @staticmethod
+    def _answering_models(payload: str) -> set[tuple[str, str]]:
+        """(provider, model) pairs named by the assistant messages of an event stream."""
+        models = set()
+        for line in payload.splitlines():
+            try:
+                event = json.loads(line)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            message = event.get("message") if isinstance(event, dict) else None
+            if (
+                isinstance(message, dict)
+                and message.get("role") == "assistant"
+                and isinstance(message.get("provider"), str)
+                and isinstance(message.get("model"), str)
+            ):
+                models.add((message["provider"], message["model"]))
+        return models
 
     @staticmethod
     def _event_error(payload: str) -> str | None:

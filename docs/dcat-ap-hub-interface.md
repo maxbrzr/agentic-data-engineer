@@ -47,6 +47,12 @@ processed/
   distributions into a package folder (published packages already work via
   `Dataset.from_url`).
 
+- **hub: gap** — `Dataset.from_file(path).download()` writes the record's
+  absolute local path into `dcat-ap-sources.json` (`"record": "/Users/…"`).
+  ADE rewrites it to the dataset URL (`record_file` keeps the package-relative
+  name), because the agent reads this sidecar and the host path ended up in the
+  logs. The hub should store a relative path or the record URL.
+
 ## 2. Processing: `process(data_dir, output_dir)`
 
 Contract (unchanged from today's hub, generalized):
@@ -194,6 +200,8 @@ Proposed additions:
 | runtime requirements, e.g. a `requirements.txt` resource | reproduce the processor environment | **gap** |
 
 ## 7. Change log
+
+- 2026-11-26: noted the absolute record path in `dcat-ap-sources.json` (§1).
 
 - 2026-11-26: ade_augment 0.2.0: Borderline-SMOTE, ADASYN, SMOTENC, SMOTEN,
   pitch shift, time stretch, reverb, time warp, waveform/spectrogram Mixup.
