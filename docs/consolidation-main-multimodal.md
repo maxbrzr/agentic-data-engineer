@@ -86,7 +86,7 @@ is where we fix what does not fit yet before merging into `main`.
    say "parser" and do not check `process()`. (`image_preview.py` was removed;
    `ade_augment.image.write_preview` replaces it.)
 8. ~~**Harness versions.**~~ Pi 1.6.1 (built-in MCP) and OpenCode 1.19.6;
-   OpenCode 2 deferred (see [harness-migration-plan.md](harness-migration-plan.md)).
+   OpenCode 2 deferred (see [opencode-v2.md](opencode-v2.md)).
 9. **Default harness wording.** Main's README said Pi was the default; the
    code default is OpenCode. The merged README says OpenCode.
 

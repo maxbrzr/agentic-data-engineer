@@ -46,7 +46,7 @@ prompts/skill-based/
 ## Run
 
 ```bash
-uv run agentic-data-engineer --example bearing --provider kit --model kit.deepseek-v4-flash
+uv run ade bearing --provider kit --model kit.deepseek-v4-flash
 ```
 
 `system.md` is the default prompt; `--prompt` is not needed. Skill changes reach
