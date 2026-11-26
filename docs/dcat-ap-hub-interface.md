@@ -12,19 +12,22 @@ state of dcat-ap-hub (checked against the local checkout `../dcat-ap-hub`).
 ## 1. The dataset package
 
 After a successful run, ADE writes `output/<key>/runs/<run>/data/`, which is
-the folder to publish. Layout:
+the folder to publish. It holds **only the new files**; the raw files are not
+copied. The draft record keeps the raw dataset's distributions, so a consumer
+downloads the raw files through the record:
 
 ```text
 data/
-├── <raw files, possibly in sub-folders>     # as downloaded by dcat-ap-hub
 ├── dcat-ap-metadata.jsonld                  # draft record of the AI-ready dataset
-├── dcat-ap-sources.json                     # download URLs and hashes of raw files
 ├── processor.py                             # required: process(data_dir, output_dir)
 ├── augment.py                               # optional: augment(split_dir)
 └── ade_augment/                             # vendored library, only with augment.py
 ```
 
-Running the package writes into `data/processed/` (the *split directory*):
+The *dataset folder* a processor sees is this package plus the raw files
+(possibly in sub-folders), as dcat-ap-hub downloads them. ADE builds exactly
+that folder for its check, from hard links. Running it writes into
+`<dataset folder>/processed/` (the *split directory*):
 
 ```text
 processed/
@@ -35,8 +38,14 @@ processed/
 └── train/augmented/                         # augmented assets, only after augment()
 ```
 
-- **ADE:** done (packaging, `processor.py`, `augment.py`, `ade_augment/`).
+- **ADE:** done (packaging without raw files, `processor.py`, `augment.py`,
+  `ade_augment/`).
 - **hub: gap** — the hub knows only `processor.py` and `train.csv`/`test.csv`.
+- **hub: gap** — `Dataset.from_directory(<package>)` on a local package (no raw
+  files yet) does not download the record's distributions into it;
+  `download()` skips because the folder exists. Needed: download missing
+  distributions into a package folder (published packages already work via
+  `Dataset.from_url`).
 
 ## 2. Processing: `process(data_dir, output_dir)`
 
@@ -44,7 +53,9 @@ Contract (unchanged from today's hub, generalized):
 
 - Module-level function in `processor.py`; no class form needed for ADE
   packages.
-- `data_dir` is the package folder; `output_dir` is `data_dir/processed`.
+- `data_dir` is the dataset folder (raw files + package files); `output_dir`
+  is `data_dir/processed`. ADE's check mounts `data_dir` read-only and only
+  `processed/` writable.
 - Writes `train.<fmt>` and `test.<fmt>` and copies every asset the manifests
   reference into `output_dir`, at the paths the manifests name (relative to
   `output_dir`, POSIX).
@@ -58,14 +69,14 @@ Needed in dcat-ap-hub:
 
 | Need | hub today |
 | --- | --- |
-| Accept `train.parquet`/`test.parquet` as a complete split | **gap**: `SPLIT_FILES = ("train.csv", "test.csv")` is fixed in `find_existing_processed_path` and `run_processing_pipeline` |
+| Accept `train.parquet`/`test.parquet` as a complete split (ADE writes Parquet with `--output-format parquet`) | **gap, required**: `SPLIT_FILES = ("train.csv", "test.csv")` is fixed in `find_existing_processed_path` and `run_processing_pipeline`, so Parquet packages cannot be processed by the hub today |
 | Treat `train/`, `test/` asset folders as part of the processed output | **gap**: only the two files are checked |
 | Know the split format without guessing | **gap**: propose a record property (§6) or "exactly one of csv/parquet present" |
 | Run `processor.py` with the package folder importable (`sys.path`) | **gap**: loaded by file path only; harmless for `processor.py`, required for `augment.py` (§3) |
 
 ## 3. Augmentation: `augment(split_dir)`
 
-Present only when the run used `--data-augmentation`. Without the flag the
+Present only when the run used `--augment`. Without the flag the
 package has no `augment.py` and no `ade_augment/`.
 
 Contract:
@@ -85,6 +96,21 @@ Contract:
   `train_augmented.<fmt>` and `augmentation.csv`.
 - `ade_augment` is vendored into the package; `augment.py` needs the package
   folder on `sys.path` to import it.
+
+Methods (ade_augment 0.2.0): image flips, brightness, contrast, rotation,
+noise, blur; audio noise, gain, time shift, pitch shift, time stretch, reverb,
+waveform Mixup; spectrogram time/frequency masks, time warp, Mixup; tabular
+additive/multiplicative noise, SMOTE, Borderline-SMOTE, ADASYN, SMOTENC,
+SMOTEN, random oversampling, smoothed bootstrap, temporal interpolation.
+Pitch shift, time stretch and reverb are implemented in the library (numpy
+phase vocoder, FFT resampling and convolution), not taken from librosa or
+ffmpeg, so they travel with the package.
+
+Reproducibility guarantee: byte-identical in the pinned runtime
+(`docker/processor/requirements.txt`). Verified across macOS (host) and Linux
+(container) for all method families; float-heavy methods could in rare cases
+differ by one sample/pixel on other CPUs or numpy builds, so a hub that wants
+to verify hashes should use the same runtime.
 
 `augmentation.csv` schema (written by the library, one row per variant):
 
@@ -169,6 +195,10 @@ Proposed additions:
 
 ## 7. Change log
 
+- 2026-11-26: ade_augment 0.2.0: Borderline-SMOTE, ADASYN, SMOTENC, SMOTEN,
+  pitch shift, time stretch, reverb, time warp, waveform/spectrogram Mixup.
+  Set methods can write assets. The package no longer contains raw files;
+  Parquet support is a required hub change. CLI flag renamed to `--augment`.
 - 2026-11-26: ADE side implemented: `ade_augment` 0.1.0, static check of
   `augment.py`, packaging (`augment.py`, `ade_augment/`, `#augmenter` and
   `#augmentation-library` in the draft record), two-step processor check.

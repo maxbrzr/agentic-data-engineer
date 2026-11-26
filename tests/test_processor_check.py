@@ -28,8 +28,11 @@ class FakeContainer:
 
     def __call__(self, command, **kwargs):
         self.calls.append((command, kwargs))
-        processed = Path(kwargs["env"]["PACKAGE_DIR"]) / "processed"
-        processed.mkdir(exist_ok=True)
+        self.dataset_files = sorted(
+            str(p.relative_to(kwargs["env"]["DATASET_DIR"]))
+            for p in Path(kwargs["env"]["DATASET_DIR"]).rglob("*") if p.is_file()
+        )
+        processed = Path(kwargs["env"]["OUTPUT_DIR"])
         for name, text in self.outputs.items():
             (processed / name).write_text(text)
         return subprocess.CompletedProcess(command, self.returncode, "out", "boom")
@@ -58,17 +61,32 @@ class DockerProcessorCheckerTests(unittest.TestCase):
             ["docker", "compose", "-f", "compose.processor.yml", "run", "--rm", "--build", "processor"],
             command,
         )
-        self.assertEqual(str(self.package.resolve()), kwargs["env"]["PACKAGE_DIR"])
+        self.assertEqual(["processor.py", "raw.csv"], container.dataset_files)
         self.assertEqual(["test.csv", "train.csv"], sorted(result.sha256))
         self.assertIn("pandas==3.0.5", result.runtime)
-        # processed/ is removed so dcat-ap-hub does not skip processing later.
-        self.assertFalse((self.package / "processed").exists())
+        # The temporary dataset view is removed again.
+        self.assertFalse((self.package.parent / ".processor-check").exists())
+
+    def test_raw_files_and_package_are_combined(self):
+        raw = self.root / "raw"
+        raw.mkdir()
+        (raw / "big.wav").write_text("audio")
+        (raw / "dcat-ap-metadata.jsonld").write_text("raw record")
+        (self.package / "dcat-ap-metadata.jsonld").write_text("draft record")
+        container = FakeContainer()
+        DockerProcessorChecker(ROOT, command_runner=container).check(
+            self.package, self.expected, raw_dir=raw
+        )
+        self.assertEqual(
+            ["big.wav", "dcat-ap-metadata.jsonld", "processor.py", "raw.csv"],
+            container.dataset_files,
+        )
 
     def test_rejects_outputs_that_differ(self):
         container = FakeContainer({"train.csv": "a\n", "test.csv": "different\n"})
         with self.assertRaisesRegex(ValueError, "does not reproduce the exported test.csv"):
             DockerProcessorChecker(ROOT, command_runner=container).check(self.package, self.expected)
-        self.assertFalse((self.package / "processed").exists())
+        self.assertFalse((self.package.parent / ".processor-check").exists())
 
     def test_rejects_missing_outputs_and_failures(self):
         with self.assertRaisesRegex(ValueError, "did not write test.csv"):
@@ -219,6 +237,91 @@ class DockerTabularAugmentIntegrationTests(unittest.TestCase):
             }).to_csv(package / "raw.csv", index=False)
             (package / "processor.py").write_text(TABULAR_PROCESSOR)
             (package / "augment.py").write_text(TABULAR_AUGMENT)
+            shutil.copytree(
+                Path(ade_augment.__file__).parent, package / "ade_augment",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+
+            def load(path, name):
+                spec = importlib.util.spec_from_file_location(path.stem + "_host", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                return getattr(module, name)
+
+            load(package / "processor.py", "process")(package, run)
+            load(package / "augment.py", "augment")(run)
+            names = ("train.csv", "test.csv", "train_augmented.csv", "augmentation.csv")
+            # As in the pipeline: raw files stay outside the package.
+            raw = Path(temporary) / "raw"
+            raw.mkdir()
+            shutil.move(str(package / "raw.csv"), raw / "raw.csv")
+            result = DockerProcessorChecker(ROOT).check(
+                package, {n: run / n for n in names}, raw_dir=raw
+            )
+            self.assertFalse((raw / "processed").exists())
+            self.assertEqual(sorted(names), sorted(result.sha256))
+
+
+AUDIO_PROCESSOR = """
+import shutil
+from pathlib import Path
+
+import pandas as pd
+
+
+def process(data_dir, output_dir):
+    data_dir, output_dir = Path(data_dir), Path(output_dir)
+    rows = []
+    for path in sorted((data_dir / "raw").glob("*.wav")):
+        target = Path("train") / "audio" / path.name
+        (output_dir / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, output_dir / target)
+        rows.append({"audio_file_name": target.as_posix(), "label": path.stem[0]})
+    pd.DataFrame(rows).to_csv(output_dir / "train.csv", index=False)
+    pd.DataFrame(rows[:1]).to_csv(output_dir / "test.csv", index=False)
+"""
+
+AUDIO_AUGMENT = """
+from ade_augment import Augmenter, audio
+
+
+def augment(split_dir):
+    aug = Augmenter(split_dir, seed=5, target="label")
+    aug.apply(audio.pitch_shift, semitones=[-3, 3])
+    aug.apply(audio.time_stretch, rate=[0.8, 1.2])
+    aug.apply(audio.reverb, rt60=[0.2, 0.6], wet=0.5)
+    aug.apply(audio.waveform_mixup, weight=[0.55, 0.85])
+    aug.apply(audio.noise, snr_db=20)
+    aug.write()
+"""
+
+
+@unittest.skipUnless(os.environ.get("ADE_DOCKER_TESTS") == "1", "set ADE_DOCKER_TESTS=1 to run Docker")
+class DockerAudioAugmentIntegrationTests(unittest.TestCase):
+    def test_real_container_reproduces_spectral_audio_augmentation(self):
+        import importlib.util
+        import shutil
+        import wave
+
+        import numpy as np
+
+        import ade_augment
+
+        with tempfile.TemporaryDirectory() as temporary:
+            run = Path(temporary) / "run"
+            package = run / "data"
+            (package / "raw").mkdir(parents=True)
+            rng = np.random.default_rng(7)
+            for name in ("a1", "a2", "b1", "b2"):
+                t = np.arange(16000) / 16000
+                samples = 0.3 * np.sin(2 * np.pi * rng.uniform(150, 600) * t) + rng.normal(0, 0.02, t.size)
+                with wave.open(str(package / "raw" / f"{name}.wav"), "wb") as stream:
+                    stream.setnchannels(1)
+                    stream.setsampwidth(2)
+                    stream.setframerate(16000)
+                    stream.writeframes((samples * 32767).astype("<i2").tobytes())
+            (package / "processor.py").write_text(AUDIO_PROCESSOR)
+            (package / "augment.py").write_text(AUDIO_AUGMENT)
             shutil.copytree(
                 Path(ade_augment.__file__).parent, package / "ade_augment",
                 ignore=shutil.ignore_patterns("__pycache__"),

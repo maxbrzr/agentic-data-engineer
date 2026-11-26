@@ -1,3 +1,4 @@
+import shutil
 """Contract between this pipeline and dcat-ap-hub, exercised over real HTTP.
 
 Covers both ends of the hub in the VISION.md lifecycle:
@@ -125,10 +126,10 @@ class HubContractTests(unittest.TestCase):
         (output_dir / "processor.py").write_text(PROCESSOR)
         apply_processor_logic(output_dir / "processor.py", retrieved.data_dir, output_dir)
         DataEngineeringPipeline._require_agent_outputs(output_dir, "fake-run")
-        self.source_data = DataEngineeringPipeline.copy_source_data(
-            retrieved.data_dir, output_dir, record_url=spec.url, workspace_root=self.root
+        self.source_data = DataEngineeringPipeline.record_source_data(
+            retrieved.data_dir, record_url=spec.url, workspace_root=self.root
         )
-        DataEngineeringPipeline.build_dataset_package(output_dir, spec)
+        DataEngineeringPipeline.build_dataset_package(output_dir, spec, retrieved.data_dir)
         return retrieved, output_dir
 
     def assertReproduces(self, processed: Path, output_dir: Path):
@@ -153,9 +154,19 @@ class HubContractTests(unittest.TestCase):
         self.assertTrue((retrieved.data_dir / "dcat-ap-metadata.jsonld").is_file())
 
     def test_run_package_processes_locally(self):
-        _, output_dir = self._run_fake_agent()
+        retrieved, output_dir = self._run_fake_agent()
+        # The package holds only the new files; with the raw files next to it
+        # (as a consumer's download would have them) it is a hub dataset folder.
+        self.assertEqual(
+            {"processor.py", "dcat-ap-metadata.jsonld"},
+            {path.name for path in (output_dir / "data").iterdir()},
+        )
+        folder = self.root / "consumer-local"
+        shutil.copytree(retrieved.data_dir, folder)
+        for path in (output_dir / "data").iterdir():
+            shutil.copy2(path, folder / path.name)
 
-        ds = Dataset.from_directory(output_dir / "data")
+        ds = Dataset.from_directory(folder)
         ds.process(verbose=False)
 
         self.assertReproduces(ds.processed_path, output_dir)
@@ -165,7 +176,7 @@ class HubContractTests(unittest.TestCase):
         source = self.source_data
 
         self.assertEqual(self.record_url, source["record_url"])
-        self.assertTrue(source["copied_from"].startswith("data/"))
+        self.assertTrue(source["path"].startswith("data/"))
         self.assertEqual("dcat-ap-sources.json", source["sources_manifest"])
         self.assertEqual(
             {f"{self.base}/portal/part1.csv", f"{self.base}/portal/part2.csv"},

@@ -26,7 +26,7 @@ implemented yet:
 
 The default prompt is `prompts/skill-based/system.md`: a shared system skeleton
 from which the agent loads one modality skill (`tabular`, `image`, `audio`,
-`document`, `multimodal`) and, with `--data-augmentation`, an augmentation
+`document`, `multimodal`) and, with `--augment`, an augmentation
 skill. See [prompts/skill-based/README.md](prompts/skill-based/README.md).
 
 `--output-format csv|parquet` (default `csv`) selects the manifest format
@@ -108,8 +108,10 @@ Start the MCP validation server once (see [MCP validation server](#mcp-validatio
 ./scripts/mcp start
 ```
 
-OpenCode is selected by default (`--harness pi` switches). Both harnesses default to
-`kit/kit.deepseek-v4-flash` (requires `KIT_TOOLBOX_API_KEY`). The CLI builds the container,
+OpenCode is selected by default (`--harness pi` switches). OpenCode defaults to
+the free `opencode/mimo-v2.6-flash-free` (no API key); Pi, which cannot use
+OpenCode Zen, defaults to `kit/kit.deepseek-v4-flash` (requires
+`KIT_TOOLBOX_API_KEY`). The CLI builds the container,
 mounts the selected dataset, and checks the sandbox automatically. Diagnostic
 commands are available through `./scripts/opencode`.
 
@@ -258,14 +260,14 @@ agents cannot call the validation tools.
 
 ## Optional data augmentation
 
-> Do not use `--data-augmentation` for document (PDF/plain-text) or multimodal
+> Do not use `--augment` for document (PDF/plain-text) or multimodal
 > datasets: there is no augmentation skill for them yet, so the agent exports
 > originals only and the host rejects the run because `augmentation.csv` is
 > missing.
 
 Augmentation is disabled by default. The augmentation subprompt is
 `prompts/skill-based/augmentation.md`, next to the main prompt. With
-`--data-augmentation`, the loader inserts it at the `{{DATA_AUGMENTATION}}`
+`--augment`, the loader inserts it at the `{{DATA_AUGMENTATION}}`
 placeholder of the system prompt; the agent then loads the augmentation skill of
 the selected modality. Without the flag, an explicit no-augmentation instruction
 is inserted.
@@ -294,10 +296,19 @@ writes `train_augmented.<fmt>` (all original rows, then the variants),
 `augment.py` statically (no other imports, loops or file access), ships it with
 a copy of the library in `data/`, and re-runs `process()` + `augment()` in the
 isolated container, requiring byte-identical `train_augmented.<fmt>` and
-`augmentation.csv`. Available methods: image flips, brightness, contrast,
-small rotation, noise, blur; audio noise, gain, time shift, Mel time/frequency
-masks; tabular additive/multiplicative noise, SMOTE, random oversampling,
-smoothed bootstrap, temporal interpolation.
+`augmentation.csv`. Available methods:
+
+- image: flips, brightness, contrast, small rotation, noise, blur;
+- audio (WAV): noise, gain, time shift, pitch shift, time stretch, reverb
+  (seeded synthetic RIR), same-class Mixup; spectrograms (`.npy`): time and
+  frequency masks, time warping, same-class Mixup;
+- tabular: additive/multiplicative noise, SMOTE, Borderline-SMOTE, ADASYN,
+  SMOTENC, SMOTEN, random oversampling, smoothed bootstrap, temporal
+  interpolation.
+
+Pitch shift, time stretch and reverb are implemented in the library itself
+(numpy phase vocoder, FFT resampling and convolution) rather than taken from
+librosa/ffmpeg, so they ship with the dataset and reproduce exactly.
 
 Add `--test` to print the fully composed system prompt before the run. The
 pipeline still executes normally; this is not a dry run.
@@ -342,13 +353,14 @@ that run's directory mounted
 (`./scripts/opencode start <example> <run-dir> [data-dir-name]`); Pi runs as a
 disposable one-shot container per turn.
 
-After the agent, the pipeline re-runs `processor.py` on the packaged `data/`
-folder in a separate one-shot container (`compose.processor.yml`): no network,
-read-only filesystem except that folder, and the same Python packages as the
-agents (`docker/processor/requirements.txt`). It calls
-`process(data_dir, data_dir/processed)` exactly as dcat-ap-hub does and rejects
-the run unless the train/test manifests are byte-identical to the agent's
-exports. Generated code never runs on the host.
+After the agent, the pipeline re-runs `processor.py` (and `augment.py`) in a
+separate one-shot container (`compose.processor.yml`): no network and the same
+Python packages as the agents (`docker/processor/requirements.txt`). The raw
+files and the run's `data/` package are combined into one temporary dataset
+folder of hard links (no copy), mounted read-only; only its `processed/`
+folder is writable. It calls `process(data_dir, data_dir/processed)` exactly as
+dcat-ap-hub does and rejects the run unless the manifests are byte-identical
+to the agent's exports. Generated code never runs on the host.
 
 ## Outputs
 
@@ -362,15 +374,14 @@ output/<example>/runs/<timestamp>__<provider>__<model>__<run-id>/
 ├── test.csv / test.parquet
 ├── train/ test/           # copied images, audio or documents, if any
 ├── report.md              # written by the agent
-├── augment.py             # only with --data-augmentation
-├── train_augmented.csv / .parquet  # only with --data-augmentation
-├── augmentation.csv       # only with --data-augmentation
+├── augment.py             # only with --augment
+├── train_augmented.csv / .parquet  # only with --augment
+├── augmentation.csv       # only with --augment
 ├── augmentation_preview.png  # only for augmented image data
 ├── scratch/               # anything else the agent left behind
 ├── croissant.json
 ├── provenance.json
-├── data/                  # dcat-ap-hub dataset folder, added after the agent run
-│   ├── <original files>
+├── data/                  # AI-ready package: only the new files, no raw data
 │   ├── processor.py       # copy of the generated processor
 │   ├── augment.py         # with augmentation: copy of augment.py
 │   ├── ade_augment/       # with augmentation: vendored library
@@ -382,27 +393,32 @@ output/<example>/runs/<timestamp>__<provider>__<model>__<run-id>/
 `provenance.json` records the harness, provider, model, run IDs, and artifact
 hashes, and the result and runtime of the processor check. Under
 `source_data` it records where the raw data came from: the catalog record
-(`record_url`), the folder it was copied from (relative to the workspace), a
-hash for every file, and, from dcat-ap-hub's `dcat-ap-sources.json`, the URL each
+(`record_url`), its folder under `data/` (`path`, relative to the workspace; the
+raw files are not copied into the run), a hash for every file, and, from dcat-ap-hub's `dcat-ap-sources.json`, the URL each
 file was downloaded from (`origins`). Files the hub did not download, such as
 ones placed by hand in a configured example folder, are listed as `unrecorded`;
-downloads that failed or returned an HTML page as `failed_sources`. The raw data is copied only after the agent finishes, so the
-agent never gets a writable copy. Files from failed runs remain available for
-diagnosis.
+downloads that failed or returned an HTML page as `failed_sources`. Files from
+failed runs remain available for diagnosis.
 
 `processor.py` defines a module-level `process(data_dir, output_dir)` function,
 and `data/dcat-ap-metadata.jsonld` is the draft record of the AI-ready dataset,
 built with dcat-ap-hub: the raw record's distributions, its own id `#dataset`,
 `prov:wasDerivedFrom` the raw dataset, the title suffix " (AI-ready)", and an
 `rdfs:Resource` for `processor.py` with `dct:conformsTo`
-`https://data.hammerhai.eu/vocab/Processor`, linked via `dct:relation`. So each run's
-`data/` folder is a complete dcat-ap-hub dataset before anything is uploaded:
+`https://data.hammerhai.eu/vocab/Processor`, linked via `dct:relation`. The
+package does not contain the raw files: the record keeps the raw
+distributions, so a consumer downloads them through dcat-ap-hub. To process a
+run locally, put the package files next to the raw files:
+
+```bash
+cp -r data/<example>/<title> /tmp/ds && cp -r output/<example>/runs/<run>/data/. /tmp/ds/
+```
 
 ```python
 from dcat_ap_hub import Dataset
 
-ds = Dataset.from_directory("output/<example>/runs/<run>/data")
-ds.process()  # writes data/processed/train.csv and test.csv
+ds = Dataset.from_directory("/tmp/ds")
+ds.process()  # writes /tmp/ds/processed/train.csv and test.csv
 ```
 
 This runs generated code on your machine, so only process runs you trust; the

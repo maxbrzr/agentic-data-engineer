@@ -12,7 +12,7 @@ AGENT_TRANSCRIPT_NAME = "agent_transcript.md"
 PROCESSOR_FILENAME = "processor.py"
 # Written by the agent (skill-based prompt) next to the processor.
 AGENT_REPORT_NAME = "report.md"
-# Only with --data-augmentation: augment(split_dir), built from ade_augment.
+# Only with --augment: augment(split_dir), built from ade_augment.
 AUGMENT_FILENAME = "augment.py"
 AUGMENTATION_AUDIT_NAME = "augmentation.csv"
 
@@ -166,9 +166,13 @@ class ProcessorChecker(Protocol):
     def name(self) -> str: ...
 
     def check(
-        self, package_dir: Path, expected: Mapping[str, Path]
+        self,
+        package_dir: Path,
+        expected: Mapping[str, Path],
+        *,
+        raw_dir: Path | None = None,
     ) -> ProcessorCheckResult:
-        """Run the processor and raise unless every expected file is reproduced."""
+        """Run the processor on raw_dir + package_dir; raise unless every expected file is reproduced."""
         ...
 
 

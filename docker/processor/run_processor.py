@@ -24,7 +24,7 @@ def _function(script: Path, name: str):
 
 def main(data_dir: Path) -> int:
     output_dir = data_dir / "processed"
-    output_dir.mkdir(exist_ok=True)
+    output_dir.mkdir(exist_ok=True)  # a mount point in the container
     process = _function(data_dir / "processor.py", "process")
     if process is None:
         print(f"{data_dir / 'processor.py'} defines no module-level process(data_dir, output_dir)", file=sys.stderr)

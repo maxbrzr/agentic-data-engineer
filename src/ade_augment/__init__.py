@@ -6,7 +6,7 @@ See ``docs/dcat-ap-hub-interface.md`` (section 3) for the contract.
 from . import audio, image, tabular
 from ._core import AUDIT_COLUMNS, AUDIT_NAME, Augmenter, Method, derive_seed
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AUDIT_COLUMNS",

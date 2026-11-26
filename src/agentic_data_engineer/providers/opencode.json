@@ -5,7 +5,7 @@
   "harnesses": [
     "opencode"
   ],
-  "default_model": "deepseek-v4.1-flash-free",
+  "default_model": "mimo-v2.6-flash-free",
   "models": [
     {
       "id": "beam-free",

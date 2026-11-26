@@ -8,19 +8,24 @@ from pathlib import Path
 from .contracts import ProcessorCheckResult
 
 PROCESSED_DIR_NAME = "processed"
+CHECK_DIR_NAME = ".processor-check"
 COMPOSE_FILE = "compose.processor.yml"
 RUNTIME_REQUIREMENTS = Path("docker") / "processor" / "requirements.txt"
 
 
 class DockerProcessorChecker:
     """
-    Re-run processor.py on the packaged dataset folder in a one-shot container.
+    Re-run processor.py (and augment.py) in a one-shot container, as dcat-ap-hub would.
 
-    The container has no network, a read-only filesystem except the dataset
-    folder, and the same Python packages as the agent sandboxes. It calls
-    ``process(data_dir, data_dir / "processed")`` as dcat-ap-hub does, so a
-    passing check means ``Dataset.from_directory(...).process()`` reproduces
-    the agent's exports byte for byte. Generated code never runs on the host.
+    The run's ``data/`` package holds only the new files (record, processor.py,
+    augment.py, ade_augment/); the raw files stay where they were downloaded.
+    For the check, both are combined into one dataset folder of hard links (no
+    copy, falling back to copies across file systems), mounted read-only at
+    ``/dataset``; only ``/dataset/processed`` is writable. The container has no
+    network and the same Python packages as the agent sandboxes. A passing
+    check means downloading the published dataset and calling
+    ``process()`` (and ``augment()``) reproduces the agent's exports byte for
+    byte. Generated code never runs on the host.
     """
 
     def __init__(
@@ -39,22 +44,35 @@ class DockerProcessorChecker:
         return "docker-processor-check"
 
     def check(
-        self, package_dir: Path, expected: Mapping[str, Path]
+        self,
+        package_dir: Path,
+        expected: Mapping[str, Path],
+        *,
+        raw_dir: Path | None = None,
     ) -> ProcessorCheckResult:
         package_dir = Path(package_dir).resolve()
-        processed = package_dir / PROCESSED_DIR_NAME
-        shutil.rmtree(processed, ignore_errors=True)
-        environment = {
-            **os.environ,
-            "PACKAGE_DIR": str(package_dir),
-            "ADE_UID": str(os.getuid()),
-            "ADE_GID": str(os.getgid()),
-        }
-        command = [
-            "docker", "compose", "-f", COMPOSE_FILE,
-            "run", "--rm", "--build", "processor",
-        ]
+        workdir = package_dir.parent / CHECK_DIR_NAME
+        shutil.rmtree(workdir, ignore_errors=True)
+        dataset = workdir / "dataset"
+        processed = workdir / PROCESSED_DIR_NAME
         try:
+            if raw_dir is not None:
+                _link_tree(Path(raw_dir).resolve(), dataset, skip={PROCESSED_DIR_NAME})
+            # Package files win over raw sidecars of the same name (the record).
+            _link_tree(package_dir, dataset, overwrite=True)
+            (dataset / PROCESSED_DIR_NAME).mkdir(exist_ok=True)  # mount point
+            processed.mkdir()
+            environment = {
+                **os.environ,
+                "DATASET_DIR": str(dataset),
+                "OUTPUT_DIR": str(processed),
+                "ADE_UID": str(os.getuid()),
+                "ADE_GID": str(os.getgid()),
+            }
+            command = [
+                "docker", "compose", "-f", COMPOSE_FILE,
+                "run", "--rm", "--build", "processor",
+            ]
             completed = self._run(
                 command,
                 cwd=self._project_root,
@@ -87,14 +105,31 @@ class DockerProcessorChecker:
                     "dataset would not match its own split."
                 )
         finally:
-            # Leaving processed/ would make dcat-ap-hub skip processing later.
-            shutil.rmtree(processed, ignore_errors=True)
+            shutil.rmtree(workdir, ignore_errors=True)
         requirements = self._project_root / RUNTIME_REQUIREMENTS
         return ProcessorCheckResult(
             checker=self.name,
             sha256=digests,
             runtime=_runtime_summary(requirements),
         )
+
+
+def _link_tree(source: Path, target: Path, *, skip=frozenset(), overwrite: bool = False) -> None:
+    """Mirror ``source`` into ``target`` with hard links (copies across devices)."""
+    for path in sorted(source.rglob("*")):
+        relative = path.relative_to(source)
+        if relative.parts[0] in skip or path.is_dir():
+            continue
+        destination = target / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            if not overwrite:
+                raise ValueError(f"Duplicate file in dataset view: {relative}")
+            destination.unlink()
+        try:
+            os.link(path, destination)
+        except OSError:
+            shutil.copy2(path, destination)
 
 
 def _runtime_summary(requirements: Path) -> str:

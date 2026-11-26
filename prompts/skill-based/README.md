@@ -7,7 +7,7 @@ passenden Skills selbst — bei OpenCode über das native `skill`-Tool, bei Pi p
 ```text
 prompts/skill-based/
 |-- system.md                         # Systemprompt: Rolle, Workflow, Targets, Split, processor.py, Report
-|-- augmentation.md                   # wird bei --data-augmentation in {{DATA_AUGMENTATION}} eingesetzt
+|-- augmentation.md                   # wird bei --augment in {{DATA_AUGMENTATION}} eingesetzt
 |-- output-format/
 |   |-- csv.md                        # wird je nach --output-format in {{OUTPUT_FORMAT_RULES}} eingesetzt
 |   `-- parquet.md
@@ -25,7 +25,7 @@ prompts/skill-based/
 ## Ablauf
 
 1. Der Host baut den Systemprompt aus `system.md` (einmal pro Lauf):
-   - `{{DATA_AUGMENTATION}}`: ohne Flag „disabled“, mit `--data-augmentation`
+   - `{{DATA_AUGMENTATION}}`: ohne Flag „disabled“, mit `--augment`
      der Inhalt von `augmentation.md`.
    - `{{OUTPUT_FORMAT}}` und `{{OUTPUT_FORMAT_RULES}}`: `csv` bzw. `parquet` und
      die Regeln aus `output-format/<format>.md`.
@@ -78,7 +78,7 @@ und `description` (was + wann). Neue Modalitäten zusätzlich in `system.md` unt
   `validate_augmentation` (MCP) vergleicht `train` mit `train_augmented` und
   prüft Originale, Audit, Herkunft, Targets und bei Bildern Pixel.
 - Für Dokumente und multimodale Daten gibt es keinen Augmentierungs-Skill.
-  `--data-augmentation` führt dort zu einem abgelehnten Lauf (Host verlangt
+  `--augment` führt dort zu einem abgelehnten Lauf (Host verlangt
   `augment.py`); der Agent ist angewiesen, keine Augmentierung zu erfinden.
 - Bei Pi muss das Modell die `SKILL.md` selbst lesen. `system.md` verlangt das
   ausdrücklich, garantiert ist es aber nicht.

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from .contracts import AUGMENTATION_AUDIT_NAME
 
-# Optional agent artifacts written only when --data-augmentation is enabled.
+# Optional agent artifacts written only when --augment is enabled.
 AUGMENTATION_PREVIEW_NAME = "augmentation_preview.png"
 
 

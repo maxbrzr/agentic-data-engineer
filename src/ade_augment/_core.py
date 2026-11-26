@@ -85,6 +85,7 @@ class Method:
     required: frozenset[str] = frozenset()
     suffixes: frozenset[str] | None = None
     geometric: bool = False
+    files: bool = False  # a set method that writes new assets
 
     def __call__(self, *args, **kwargs):  # pragma: no cover - guard
         raise TypeError(f"Use aug.apply({self.name}, ...) instead of calling it.")
@@ -98,6 +99,7 @@ def method(
     required: Iterable[str] = (),
     suffixes: Iterable[str] | None = None,
     geometric: bool = False,
+    files: bool = False,
 ) -> Callable[[Callable[..., Any]], Method]:
     def wrap(func: Callable[..., Any]) -> Method:
         return Method(
@@ -108,6 +110,7 @@ def method(
             required=frozenset(required),
             suffixes=frozenset(suffixes) if suffixes is not None else None,
             geometric=geometric,
+            files=files,
         )
 
     return wrap
@@ -240,6 +243,28 @@ def _matches(row: Mapping[str, Any], where: Mapping[str, Any] | None) -> bool:
     return True
 
 
+class SetContext:
+    """What a set method (several parents per variant) may use."""
+
+    def __init__(self, augmenter: "Augmenter", call_index: int, name: str) -> None:
+        self._augmenter = augmenter
+        self._call = call_index
+        self._name = name
+        self.table = augmenter.table
+        self.file_column = augmenter.file_column
+
+    def seed_for(self, *parts: object) -> int:
+        return derive_seed(self._augmenter.seed, self._call, self._name, *parts)
+
+    def asset(self, row_index: int) -> Path:
+        """Absolute path of an original row's asset."""
+        return self._augmenter._asset(row_index, self._name)
+
+    def new_asset(self, row_index: int, variant: object) -> tuple[str, Path]:
+        """(manifest path, absolute path) for a variant derived from ``row_index``."""
+        return self._augmenter._new_asset(row_index, self._call, self._name, variant)
+
+
 @dataclass(frozen=True)
 class _Call:
     method: Method
@@ -305,7 +330,7 @@ class Augmenter:
         for column in (where or {}):
             if column not in self.table.columns:
                 raise ValueError(f"where: unknown column {column!r}.")
-        if method.kind == "file":
+        if method.kind == "file" or method.files:
             if self.file_column is None:
                 raise ValueError(f"{method.name} needs a <modality>_file_name column.")
         if method.geometric:
@@ -344,15 +369,20 @@ class Augmenter:
                 raise ValueError(f"Call {call_index} ({call.method.name}) selects no training rows.")
             method_ = call.method
             if method_.kind == "set":
-                def seed_for(*parts: object, _call=call_index, _name=method_.name) -> int:
-                    return derive_seed(self.seed, _call, _name, *parts)
-
-                generated = method_.func(self.table, sources, seed_for, **call.params)
+                if method_.files and self.file_column is None:
+                    raise ValueError(f"{method_.name} needs a <modality>_file_name column.")
+                context = SetContext(self, call_index, method_.name)
+                generated = method_.func(context, sources, **call.params)
                 for variant, (row, parents, seed, realized) in enumerate(generated):
-                    audit.append(self._row_audit(
-                        first_index + len(new_rows), parents, method_.name, call_index,
-                        variant, seed, realized, row,
-                    ))
+                    index = first_index + len(new_rows)
+                    if method_.files:
+                        audit.append(self._set_file_audit(
+                            index, parents, method_.name, call_index, variant, seed, realized, row,
+                        ))
+                    else:
+                        audit.append(self._row_audit(
+                            index, parents, method_.name, call_index, variant, seed, realized, row,
+                        ))
                     new_rows.append(row)
                 continue
 
@@ -388,17 +418,20 @@ class Augmenter:
             "", "[]", _json(parent_hashes), sha256_row(self.table.values(row)),
         ]
 
-    def _file_variant(self, call, method_, source, variant, seed, rng, row, params) -> list[Any]:
-        column = self.file_column
-        original = str(row[column])
+    def _asset(self, row_index: int, name: str, suffixes: frozenset[str] | None = None) -> Path:
+        original = str(self.table.rows[row_index][self.file_column])
         relative = self._safe_relative(original)
-        if method_.suffixes is not None and relative.suffix.lower() not in method_.suffixes:
-            raise ValueError(f"{method_.name} does not support {relative.suffix!r} files ({original}).")
-        source_path = self.split_dir / relative
-        if not source_path.is_file():
+        if suffixes is not None and relative.suffix.lower() not in suffixes:
+            raise ValueError(f"{name} does not support {relative.suffix!r} files ({original}).")
+        path = self.split_dir / relative
+        if not path.is_file():
             raise ValueError(f"Asset {original} does not exist in {self.split_dir}.")
+        return path
+
+    def _new_asset(self, row_index: int, call: int, name: str, variant: object) -> tuple[str, Path]:
+        relative = self._safe_relative(str(self.table.rows[row_index][self.file_column]))
         parts = relative.parts[1:] if relative.parts[0] == "train" else relative.parts
-        short = method_.name.rsplit(".", 1)[-1]
+        short = name.rsplit(".", 1)[-1]
         new_relative = AUGMENTED_DIR.joinpath(
             *parts[:-1], f"{relative.stem}__c{call}-{short}-{variant}{relative.suffix}"
         )
@@ -406,6 +439,24 @@ class Augmenter:
         if target.exists():
             raise ValueError(f"Augmented file name collision: {new_relative}.")
         target.parent.mkdir(parents=True, exist_ok=True)
+        return str(new_relative), target
+
+    def _set_file_audit(self, index, parents, name, call, variant, seed, realized, row) -> list[Any]:
+        column = self.file_column
+        new_name = str(row[column])
+        parent_names = [str(self.table.rows[p][column]) for p in parents]
+        return [
+            index, _json(list(parents)), name, call, variant, seed, _json(realized or {}),
+            new_name, _json(parent_names),
+            _json([sha256_file(self.split_dir / n) for n in parent_names]),
+            sha256_file(self.split_dir / new_name),
+        ]
+
+    def _file_variant(self, call, method_, source, variant, seed, rng, row, params) -> list[Any]:
+        column = self.file_column
+        original = str(row[column])
+        source_path = self._asset(source, method_.name, method_.suffixes)
+        new_relative, target = self._new_asset(source, call, method_.name, variant)
         realized = method_.func(source_path, target, rng, **params)
         row[column] = str(new_relative)
         return [

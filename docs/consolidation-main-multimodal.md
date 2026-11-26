@@ -62,23 +62,21 @@ is where we fix what does not fit yet before merging into `main`.
 ## Open decisions
 
 1. ~~**Augmentation vs. `process()`.**~~ **Decided (option B):** `process()`
-   writes the canonical split; with `--data-augmentation` the agent adds
+   writes the canonical split; with `--augment` the agent adds
    `augment.py`, built only from the new `ade_augment` library, which writes
    `train_augmented.<fmt>` and `augmentation.csv`. The processor check covers
    both steps. The dcat-ap-hub side is tracked in
    [dcat-ap-hub-interface.md](dcat-ap-hub-interface.md).
-2. **Parquet and dcat-ap-hub.** The hub requires `train.csv` / `test.csv`
-   (`SPLIT_FILES`). Parquet runs pass the pipeline's own check but cannot be
-   re-processed by `Dataset.process()`. Extend the hub, or drop
-   `--output-format parquet`?
-3. **Copying source data for large media datasets.** Main copies the full raw
-   dataset into `<run>/data/` for packaging. For image / audio datasets this
-   doubles disk use per run. Hard links or a reference instead of a copy?
-4. **Pi and the MCP server.** Pi still has no access to the validation tools,
-   while the skill prompts lean on them. Connect Pi, or keep in-sandbox
-   validation for Pi?
-5. **Default model for OpenCode.** Main uses `kit/kit.deepseek-v4-flash`;
-   Multimodal had switched to `opencode/mimo-v2.6-flash-free`.
+2. ~~**Parquet and dcat-ap-hub.**~~ **Decided:** keep Parquet; the hub must
+   accept Parquet splits (required change in
+   [dcat-ap-hub-interface.md](dcat-ap-hub-interface.md) §2).
+3. ~~**Copying source data.**~~ **Decided:** the raw data is no longer copied.
+   `<run>/data/` holds only the new files (record, `processor.py`,
+   `augment.py`, `ade_augment/`); provenance records the raw files in place;
+   the processor check combines raw + package with hard links.
+4. **Pi and the MCP server.** Open, see the discussion of what breaks.
+5. ~~**Default model for OpenCode.**~~ **Decided:** `opencode/mimo-v2.6-flash-free`
+   for now; Pi keeps `kit/kit.deepseek-v4-flash` (no OpenCode Zen access).
 6. ~~**Pillow pin.**~~ Pinned to `pillow==12.3.0` (needed for byte-identical
    augmented images).
 7. **Naming leftovers.** `parser_validation.py` / `test_parser_interface` still

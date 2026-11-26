@@ -257,3 +257,95 @@ class TabularAugmentationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExtendedMethodTests(unittest.TestCase):
+    def _audio_split(self, root: Path) -> Path:
+        split = root / "processed"
+        (split / "train" / "audio").mkdir(parents=True)
+        rows = []
+        t = np.arange(8000) / 8000
+        for i, label in enumerate(["a", "a", "b", "b"]):
+            name = f"train/audio/c{i}.wav"
+            tone = 0.3 * np.sin(2 * np.pi * (220 + 40 * i) * t)
+            _wav(split / name, tone * 32767)
+            np.save(split / "train" / "audio" / f"m{i}.npy", np.random.default_rng(i).random((16, 40)))
+            rows.append({"audio_file_name": name, "label": label})
+        pd.DataFrame(rows).to_csv(split / "train.csv", index=False)
+        return split
+
+    def _run_audio(self, split: Path) -> None:
+        aug = Augmenter(split, seed=21, target="label")
+        aug.apply(audio.pitch_shift, semitones=[-2, 2])
+        aug.apply(audio.time_stretch, rate=[0.9, 1.1])
+        aug.apply(audio.reverb, rt60=0.3, wet=0.4)
+        aug.apply(audio.waveform_mixup, weight=[0.6, 0.8], per_source=2)
+        aug.write()
+
+    def test_spectral_audio_methods_are_deterministic(self):
+        with tempfile.TemporaryDirectory() as temp:
+            first = self._audio_split(Path(temp) / "one")
+            second = self._audio_split(Path(temp) / "two")
+            self._run_audio(first)
+            self._run_audio(second)
+            self.assertEqual(_snapshot(first), _snapshot(second))
+            with (first / "augmentation.csv").open(encoding="utf-8", newline="") as stream:
+                audit = list(csv.DictReader(stream))
+            techniques = [e["technique"] for e in audit]
+            self.assertEqual(4, techniques.count("audio.pitch_shift"))
+            self.assertEqual(8, techniques.count("audio.waveform_mixup"))
+            augmented = pd.read_csv(first / "train_augmented.csv")
+            for entry in audit:
+                parents = json.loads(entry["parent_row_indices"])
+                labels = {augmented.loc[p, "label"] for p in parents}
+                self.assertEqual({augmented.loc[int(entry["row_index"]), "label"]}, labels)
+            # pitch shift keeps the duration; stretching changes it
+            with wave.open(str(first / audit[0]["file_name"])) as stream:
+                self.assertEqual(8000, stream.getnframes())
+            stretched = next(e for e in audit if e["technique"] == "audio.time_stretch")
+            with wave.open(str(first / stretched["file_name"])) as stream:
+                rate = json.loads(stretched["parameters"])["rate"]
+                self.assertEqual(round(8000 / rate), stream.getnframes())
+
+    def test_spectrogram_mixup_and_time_warp(self):
+        with tempfile.TemporaryDirectory() as temp:
+            split = self._audio_split(Path(temp))
+            frame = pd.read_csv(split / "train.csv")
+            frame["audio_file_name"] = [f"train/audio/m{i}.npy" for i in range(4)]
+            frame.to_csv(split / "train.csv", index=False)
+            aug = Augmenter(split, seed=3, target="label")
+            aug.apply(audio.spectrogram_mixup, weight=0.7)
+            aug.apply(audio.time_warp, max_shift=5)
+            aug.write()
+            augmented = pd.read_csv(split / "train_augmented.csv")
+            self.assertEqual(4 + 4 + 4, len(augmented))
+
+    def test_tabular_neighbourhood_oversamplers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            split = Path(temp) / "processed"
+            split.mkdir()
+            rng = np.random.default_rng(0)
+            n = 40
+            frame = pd.DataFrame({
+                "x1": rng.normal(0, 1, n).round(4),
+                "x2": rng.normal(0, 1, n).round(4),
+                "site": rng.choice(["north", "south", "east"], n),
+                "kind": rng.choice(["p", "q"], n),
+                "y": [1 if i % 5 == 0 else 0 for i in range(n)],
+            })
+            frame.loc[frame["y"] == 1, "x1"] += 0.8  # overlapping classes
+            frame.to_csv(split / "train.csv", index=False)
+            outputs = []
+            for _ in range(2):
+                aug = Augmenter(split, seed=8, target="y")
+                aug.apply(tabular.borderline_smote, columns=["x1", "x2"], k_neighbors=3, m_neighbors=6, target_counts={"1": 14})
+                aug.apply(tabular.adasyn, columns=["x1", "x2"], k_neighbors=3, target_counts={"1": 16})
+                aug.apply(tabular.smotenc, columns=["x1", "x2"], categorical_columns=["site", "kind"], k_neighbors=3, target_counts={"1": 12})
+                aug.apply(tabular.smoten, categorical_columns=["site", "kind"], k_neighbors=3, target_counts={"1": 10})
+                aug.write()
+                outputs.append(_snapshot(split))
+            self.assertEqual(outputs[0], outputs[1])
+            augmented = pd.read_csv(split / "train_augmented.csv")
+            self.assertEqual(n + 6 + 8 + 4 + 2, len(augmented))
+            self.assertTrue(set(augmented["site"]) <= {"north", "south", "east"})
+            self.assertTrue((augmented.iloc[n:]["y"] == 1).all())

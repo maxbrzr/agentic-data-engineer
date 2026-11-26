@@ -1,6 +1,6 @@
 ---
 name: tabular-augmentation
-description: Training-data augmentation for tabular and time-series datasets (measurement noise, SMOTE, oversampling, smoothed bootstrap, temporal interpolation) written as augment.py with the ade_augment library. Use ONLY when the system prompt's Data augmentation section says augmentation is enabled and the tabular skill was selected.
+description: Training-data augmentation for tabular and time-series datasets (measurement noise, SMOTE, Borderline-SMOTE, ADASYN, SMOTENC/SMOTEN, oversampling, smoothed bootstrap, temporal interpolation) written as augment.py with the ade_augment library. Use ONLY when the system prompt's Data augmentation section says augmentation is enabled and the tabular skill was selected.
 ---
 
 # Tabular augmentation skill
@@ -153,17 +153,26 @@ row-wise SMOTE to dependent time-series samples.
 | --- | --- | --- |
 | Additive measurement noise | `tabular.additive_noise` | `columns`, `std` (scalar or per-column dict, in column units), optional `clip` {column: [low, high]} |
 | Multiplicative measurement variation | `tabular.multiplicative_noise` | `columns`, `sigma` (factor `exp(N(0, sigma))`, ≤ 1) |
-| SMOTE | `tabular.smote` | `columns`, `k_neighbors`, `balance=True` or `target_counts={class: total}`, optional `class_column` |
-| Random oversampling | `tabular.random_oversampling` | `balance=True` or `target_counts`, optional `class_column` |
-| Smoothed bootstrap | `tabular.smoothed_bootstrap` | `columns`, `bandwidth` (× class std, ≤ 1), `balance` or `target_counts` |
+| SMOTE | `tabular.smote` | `columns`, `k_neighbors` |
+| Borderline-SMOTE (borderline-1) | `tabular.borderline_smote` | `columns`, `k_neighbors`, `m_neighbors` |
+| ADASYN | `tabular.adasyn` | `columns`, `k_neighbors` |
+| SMOTENC | `tabular.smotenc` | `columns` (continuous), `categorical_columns`, `k_neighbors` |
+| SMOTEN | `tabular.smoten` | `categorical_columns`, `k_neighbors` (Hamming distance) |
+| Random oversampling | `tabular.random_oversampling` | count parameters only |
+| Smoothed bootstrap | `tabular.smoothed_bootstrap` | `columns`, `bandwidth` (× class std, ≤ 1) |
 | Temporal linear interpolation | `tabular.temporal_interpolation` | `group_column`, `time_column` (numeric), `columns`, `points` |
 
-Class-balancing methods count classes over the whole training split and draw
-parents from the rows `where` selects; `target_counts` gives the total rows per
-class after augmentation. Generated values in integer columns are rounded, so
-column types never change; the target column can never be perturbed.
-Borderline-SMOTE, ADASYN, SMOTENC/SMOTEN and gap interpolation are **not
-available**; reject them in `report.md` instead of emulating them.
+All class-balancing methods (SMOTE family, ADASYN, oversampling, bootstrap)
+take `balance=True` or `target_counts={class: total rows after augmentation}`
+and optionally `class_column`. They count classes over the whole training split
+and draw parents from the rows `where` selects. Neighbours are searched within
+the class (Borderline-SMOTE and ADASYN also look at all classes to find
+boundary rows); `columns` are used unscaled, so put comparable features in one
+call. Generated values in integer columns are rounded, so column types never
+change; the target column can never be perturbed. Categories in SMOTENC/SMOTEN
+are the most frequent value in the neighbourhood, so no new codes appear.
+Gap interpolation is **not available**: it needs rows that `process()`
+excluded, which `augment()` never sees.
 
 ## Validate and report
 

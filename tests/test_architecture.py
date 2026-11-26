@@ -134,8 +134,9 @@ class FakeProcessorChecker:
     def name(self):
         return "fake-processor-check"
 
-    def check(self, package_dir, expected):
+    def check(self, package_dir, expected, *, raw_dir=None):
         self.calls.append((package_dir, dict(expected)))
+        self.raw_dirs = getattr(self, "raw_dirs", []) + [raw_dir]
         return ProcessorCheckResult(
             checker=self.name,
             sha256={name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in expected.items()},
@@ -458,15 +459,16 @@ class PipelineArchitectureTests(unittest.TestCase):
                 croissant_provenance["derived_from_agent_run"]["model"],
             )
             self.assertFalse(harness.saw_data_copy)
-            copied = request.output_dir / "data" / "raw.csv"
-            self.assertEqual("feature,target\n1,0\n", copied.read_text(encoding="utf-8"))
+            # The raw data is recorded in place, not copied into the package.
+            self.assertFalse((request.output_dir / "data" / "raw.csv").exists())
+            raw = request.dataset.data_dir / "raw.csv"
             source_data = provenance["source_data"]
             self.assertEqual(
-                str(request.dataset.data_dir.relative_to(root)), source_data["copied_from"]
+                str(request.dataset.data_dir.relative_to(root)), source_data["path"]
             )
             self.assertEqual(request.dataset.spec.url, source_data["record_url"])
             self.assertEqual(
-                {"raw.csv": hashlib.sha256(copied.read_bytes()).hexdigest()},
+                {"raw.csv": hashlib.sha256(raw.read_bytes()).hexdigest()},
                 source_data["files"],
             )
             # The fake retriever is not the hub: no manifest, so no file origin.

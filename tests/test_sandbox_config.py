@@ -59,7 +59,8 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("read_only: true", compose)
         self.assertIn("- ALL", compose)
         self.assertIn("no-new-privileges:true", compose)
-        self.assertIn('source: "${PACKAGE_DIR:?', compose)
+        self.assertIn('source: "${DATASET_DIR:?', compose)
+        self.assertIn("target: /dataset/processed", compose)
         runner = (ROOT / "docker" / "processor" / "run_processor.py").read_text(encoding="utf-8")
         self.assertIn('output_dir = data_dir / "processed"', runner)
         self.assertIn("process(data_dir, output_dir)", runner)
@@ -178,11 +179,14 @@ class SandboxConfigurationTests(unittest.TestCase):
         )
 
     def test_model_defaults_and_compatibility(self):
-        default = ModelConfig(
-            DEFAULT_PROVIDER, DEFAULT_MODEL_BY_PROVIDER[DEFAULT_PROVIDER]
+        self.assertEqual(
+            resolve_model_config("opencode", None, None),
+            ModelConfig("opencode", "mimo-v2.6-flash-free"),
         )
-        self.assertEqual(resolve_model_config("opencode", None, None), default)
-        self.assertEqual(resolve_model_config("pi", None, None), default)
+        self.assertEqual(
+            resolve_model_config("pi", None, None),
+            ModelConfig("kit", "kit.deepseek-v4-flash"),
+        )
         self.assertEqual(
             resolve_model_config("pi", "gwdg", None),
             ModelConfig("gwdg", "qwen3-coder-next"),
@@ -193,7 +197,7 @@ class SandboxConfigurationTests(unittest.TestCase):
         )
         self.assertEqual(
             resolve_model_config("opencode", "opencode", None),
-            ModelConfig("opencode", "deepseek-v4.1-flash-free"),
+            ModelConfig("opencode", "mimo-v2.6-flash-free"),
         )
         self.assertEqual(
             resolve_model_config("pi", "gwdg", "glm-5.3-flash"),

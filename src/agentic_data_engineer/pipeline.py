@@ -133,17 +133,16 @@ class DataEngineeringPipeline:
         )
         scratch = self.move_scratch_files(output_dir, output_format=output_format)
         metadata_result = self.metadata_generator.generate(retrieved, output_dir)
-        # Copied only after the agent and metadata steps, so the agent never
-        # gets a writable copy of the raw data.
-        source_data = self.copy_source_data(
+        # The raw files are recorded where they are, not copied: the package
+        # only holds what the run adds; its record points at the raw data.
+        source_data = self.record_source_data(
             retrieved.data_dir,
-            output_dir,
             record_url=retrieved.spec.url,
             workspace_root=self.config.workspace_root,
         )
         augmentation = self.config.data_augmentation
         package = self.build_dataset_package(
-            output_dir, retrieved.spec, augmentation=augmentation
+            output_dir, retrieved.spec, retrieved.data_dir, augmentation=augmentation
         )
         # Fails the run unless process() (and augment()) reproduce the exports.
         expected = list(split_file_names(output_format))
@@ -153,6 +152,7 @@ class DataEngineeringPipeline:
         check = self.processor_checker.check(
             output_dir / SOURCE_DATA_DIR_NAME,
             {name: output_dir / name for name in expected},
+            raw_dir=retrieved.data_dir,
         )
         package["processor_check"] = {
             "checker": check.checker,
@@ -312,16 +312,15 @@ class DataEngineeringPipeline:
         return moved
 
     @classmethod
-    def copy_source_data(
+    def record_source_data(
         cls,
         data_dir: Path,
-        output_dir: Path,
         *,
         record_url: str | None = None,
         workspace_root: Path | None = None,
     ) -> dict:
         """
-        Copy the original dataset into <output_dir>/data and record its origin.
+        Record the raw dataset in place (no copy): a hash per file and its origin.
 
         Besides a hash per file, this records the catalog record and, from the
         hub's sources manifest, the URL every file was downloaded from. Files
@@ -329,8 +328,7 @@ class DataEngineeringPipeline:
         downloaded by the hub) are listed as ``unrecorded``; downloads that
         failed or returned an HTML page as ``failed_sources``.
         """
-        target = output_dir / SOURCE_DATA_DIR_NAME
-        shutil.copytree(data_dir, target, dirs_exist_ok=True)
+        target = Path(data_dir).resolve()
         files = {
             str(file.relative_to(target)): cls._sha256(file)
             for file in sorted(target.rglob("*"))
@@ -352,13 +350,12 @@ class DataEngineeringPipeline:
                 if source.get("status") != "downloaded"
             ]
         try:
-            copied_from = str(data_dir.resolve().relative_to(workspace_root.resolve())) if workspace_root else str(data_dir)
+            location = str(target.relative_to(workspace_root.resolve())) if workspace_root else str(target)
         except ValueError:
-            copied_from = str(data_dir)
+            location = str(target)
         return {
-            "path": SOURCE_DATA_DIR_NAME,
+            "path": location,
             "record_url": record_url,
-            "copied_from": copied_from,
             "sources_manifest": SOURCES_MANIFEST if manifest is not None else None,
             "files": files,
             "origins": origins,
@@ -368,28 +365,35 @@ class DataEngineeringPipeline:
 
     @classmethod
     def build_dataset_package(
-        cls, output_dir: Path, spec: DatasetSpec, *, augmentation: bool = False
+        cls,
+        output_dir: Path,
+        spec: DatasetSpec,
+        raw_dir: Path,
+        *,
+        augmentation: bool = False,
     ) -> dict:
         """
-        Make <output_dir>/data a dcat-ap-hub dataset folder.
+        Write the AI-ready package to <output_dir>/data: only the new files.
 
-        Adds a copy of processor.py and a draft dcat-ap-metadata.jsonld for the
-        AI-ready dataset, built with dcat-ap-hub: ``ai_ready_record`` gives it
-        its own id and ``prov:wasDerivedFrom`` the raw dataset, and
-        ``add_processor`` declares the processor. So
-        ``Dataset.from_directory(<run>/data).process()`` works before anything
-        is published. The id and processor URL are relative: they stay valid
-        when the folder is published as is.
+        Holds a copy of processor.py and a draft dcat-ap-metadata.jsonld for the
+        AI-ready dataset, built with dcat-ap-hub from the raw record in
+        ``raw_dir``: ``ai_ready_record`` gives it its own id, keeps the raw
+        distributions and adds ``prov:wasDerivedFrom`` the raw dataset;
+        ``add_processor`` declares the processor. The raw files are not copied:
+        a consumer downloads them through the record's distributions. The id and
+        processor URL are relative, so they stay valid when published as is.
 
         With augmentation, augment.py and a copy of the ade_augment library are
         added and declared as ``#augmenter`` and ``#augmentation-library``.
         """
         data_dir = output_dir / SOURCE_DATA_DIR_NAME
+        shutil.rmtree(data_dir, ignore_errors=True)
+        data_dir.mkdir()
         processor = data_dir / PROCESSOR_FILENAME
         shutil.copy2(output_dir / PROCESSOR_FILENAME, processor)
         metadata_path = data_dir / DATASET_METADATA_NAME
         try:
-            document = json.loads(metadata_path.read_text(encoding="utf-8"))
+            document = json.loads((Path(raw_dir) / DATASET_METADATA_NAME).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             document = {}
         try:

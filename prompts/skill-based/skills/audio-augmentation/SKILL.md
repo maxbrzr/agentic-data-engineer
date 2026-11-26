@@ -1,6 +1,6 @@
 ---
 name: audio-augmentation
-description: Training-data augmentation for audio datasets (waveform noise, gain, time shift; Mel time/frequency masking) written as augment.py with the ade_augment library. Use ONLY when the system prompt's Data augmentation section says augmentation is enabled and the audio skill was selected.
+description: Training-data augmentation for audio datasets (waveform noise, shift, pitch, speed, gain, reverb, Mixup; Mel masking, time warping, Mixup) written as augment.py with the ade_augment library. Use ONLY when the system prompt's Data augmentation section says augmentation is enabled and the audio skill was selected.
 ---
 
 # Audio augmentation skill
@@ -146,15 +146,24 @@ equivalent to waveform mixing.
 | Skill method | Library call | Parameters |
 | --- | --- | --- |
 | Noise injection | `audio.noise` | `snr_db` (SNR relative to the signal RMS) |
-| Amplitude scaling | `audio.gain` | `db`; a gain that would clip raises an error |
 | Time shifting | `audio.time_shift` | `max_fraction` of the length; silence padding, fixed length |
+| Pitch shifting | `audio.pitch_shift` | `semitones` (±12); duration kept |
+| Changing speed | `audio.time_stretch` | `rate` (0.5-2, > 1 = faster); pitch kept, duration changes, nothing cropped |
+| Amplitude scaling | `audio.gain` | `db`; a gain that would clip raises an error |
+| Reverberation | `audio.reverb` | `rt60` seconds (0.05-3), `wet` (0-1); seeded synthetic RIR, tail cut, input peak kept |
+| Waveform Mixup | `audio.waveform_mixup` | `weight` λ of the first partner (0-1, exclusive), `per_source`, optional `class_column`; same-class partners only |
 | Time masking | `audio.time_mask` | `max_width` frames, `time_axis` (default 1); fill = matrix mean |
 | Frequency masking | `audio.frequency_mask` | `max_width` bands, `frequency_axis` (default 0) |
+| Spectrogram Mixup | `audio.spectrogram_mixup` | as waveform Mixup; identical shapes required |
+| SpecAugment | `audio.time_warp` + `audio.time_mask` + `audio.frequency_mask` | `time_warp`: `max_shift` frames, `time_axis` |
 
-Waveform methods take 8/16/32-bit PCM WAV; masking takes 2-D `.npy`
-matrices. Pitch shifting, speed changes, reverberation, Mixup and SpecAugment
-warping are **not available**: they are not byte-reproducible across library
-versions. Do not emulate them; mention them as rejected in `report.md`.
+Waveform methods take 8/16/32-bit PCM WAV; spectrogram methods take 2-D
+`.npy` matrices. Pitch shifting and time stretching use the library's own
+phase vocoder (n_fft 2048, hop 512) and FFT resampling, and reverb a synthetic
+exponentially decaying noise RIR, so results are reproducible from the shipped
+library. Recorded RIR settings, Mixup weights, alignment and clipped-sample
+counts appear in `augmentation.csv`. Recorded RIR files from the dataset are
+not supported yet.
 
 ## Validate and report
 

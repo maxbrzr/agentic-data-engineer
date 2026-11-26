@@ -7,7 +7,7 @@ from pathlib import Path
 from .agent.models import (
     DEFAULT_HARNESS,
     DEFAULT_MODEL_BY_PROVIDER,
-    DEFAULT_PROVIDER,
+    DEFAULT_PROVIDER_BY_HARNESS,
     HARNESSES,
     MODELS,
     MODELS_BY_PROVIDER,
@@ -71,7 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.getenv("AGENT_MODEL_PROVIDER"),
         help=(
             "Model provider (pi supports gwdg and kit only). Defaults to "
-            f"$AGENT_MODEL_PROVIDER, else {DEFAULT_PROVIDER}."
+            "$AGENT_MODEL_PROVIDER, else "
+            + ", ".join(f"{p} ({h})" for h, p in DEFAULT_PROVIDER_BY_HARNESS.items())
+            + "."
         ),
     )
     parser.add_argument(
@@ -171,10 +173,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable dcat-ap-hub download progress output.",
     )
     parser.add_argument(
-        "--data-augmentation",
+        "--augment",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="Enable the selected prompt's augmentation subprompt (default: disabled).",
+        help=(
+            "Let the agent add augmented training data via augment.py and the "
+            "ade_augment library (default: off)."
+        ),
     )
     parser.add_argument(
         "--output-format",
@@ -303,7 +308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prompt_path=prompt_path,
         model=model,
         force_download=args.force_download,
-        data_augmentation=args.data_augmentation,
+        data_augmentation=args.augment,
         output_format=args.output_format,
     )
     try:

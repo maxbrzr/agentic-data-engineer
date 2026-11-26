@@ -88,7 +88,10 @@ MODELS_BY_PROVIDER = {
 MODELS = tuple(model for models in MODELS_BY_PROVIDER.values() for model in models)
 
 DEFAULT_HARNESS = "opencode"
-DEFAULT_PROVIDER = "kit"
+# OpenCode defaults to the free OpenCode Zen model (no API key needed); Pi has
+# no OpenCode Zen access, so it keeps the KIT default.
+DEFAULT_PROVIDER_BY_HARNESS = {"opencode": "opencode", "pi": "kit"}
+DEFAULT_PROVIDER = DEFAULT_PROVIDER_BY_HARNESS[DEFAULT_HARNESS]
 DEFAULT_MODEL_BY_PROVIDER = {
     provider.id: provider.default_model for provider in PROVIDER_CATALOG.values()
 }
@@ -98,7 +101,7 @@ def resolve_model_config(
     harness: str, provider: str | None, model: str | None
 ) -> ModelConfig:
     """Fill unset provider/model from defaults and check the combination."""
-    provider_id = provider or DEFAULT_PROVIDER
+    provider_id = provider or DEFAULT_PROVIDER_BY_HARNESS[harness]
     if provider_id not in PROVIDERS_BY_HARNESS[harness]:
         raise ValueError(
             f"provider {provider_id!r} is not supported by harness {harness!r}; "
