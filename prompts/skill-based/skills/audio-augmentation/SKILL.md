@@ -1,6 +1,6 @@
 ---
 name: audio-augmentation
-description: Training-data augmentation for audio datasets (waveform noise, shift, pitch, speed, gain, reverb, Mixup; Mel masking, SpecAugment) with augmentation.csv audit and augmentation_preview.png. Use ONLY when the system prompt's Data augmentation section says augmentation is enabled and the audio skill was selected.
+description: Training-data augmentation for audio datasets (waveform noise, gain, time shift; Mel time/frequency masking) written as augment.py with the ade_augment library. Use ONLY when the system prompt's Data augmentation section says augmentation is enabled and the audio skill was selected.
 ---
 
 # Audio augmentation skill
@@ -11,20 +11,12 @@ the original train/test split is frozen. In this skill, "main prompt" means the
 system prompt together with the `audio` skill.
 
 General augmentation rules: augment training data only; never augment test data
-and never modify raw source files. Keep originals and all derivatives in the same
-split and track each derivative back to its source. Preserve the authoritative
-target and transform annotations only when this skill explicitly defines a valid
-transformation. Source-preservation and byte-for-byte checks still apply to
-originals and evaluation data; for derivatives, validate the documented
-transformation, annotation consistency and lineage instead. Use a recorded seed
-and repeatable outputs. Document techniques, parameters, seed, lineage,
-validation results and original/augmented counts.
+and never modify raw source files or the canonical split. Every derivative is
+generated from one or more original training observations and keeps their
+targets. Reproducibility, seeding and lineage are handled by the `ade_augment`
+library; your job is to choose justified methods, parameters and counts.
 
-### Objective and scope
-
-Follow the main output scope. Keep `processor.py` limited to parsing, splitting and the unaugmented export of
-`process()`; run augmentation, audit, previews and checks separately using
-in-memory execution or temporary scripts/helper modules in `/tmp`. Use local files and installed libraries only.
+## Scope
 
 Loading this skill requires actual additional training observations in
 the train manifest. Keep original train/test membership fixed and retain all originals.
@@ -38,7 +30,70 @@ retained targets. Missing annotations are not evidence that a method is safe.
 If no method is justified, stop with a clear explanation rather than inventing
 variants, switching tasks or claiming augmentation succeeded.
 
-### Choose methods
+## How augmentation works here
+
+Augmentation is code, not a tool call (`<fmt>` below is the manifest format
+from the system prompt, `csv` or `parquet`): you write `output_dir/augment.py`,
+which the published dataset ships next to `processor.py`. After `process()`
+has written the canonical split, `augment(split_dir)` adds
+`train_augmented.<fmt>`, `augmentation.csv` and
+`train/augmented/`. It never changes `train.<fmt>`,
+`test.<fmt>` or existing assets. The host re-runs `process()` and
+`augment()` in an isolated container and rejects the run unless all four
+manifests/audit files are byte-identical.
+
+`augment.py` may only use the installed `ade_augment` library. The host parses
+it and rejects anything else (other imports, loops, file access, numpy,
+computed arguments). The allowed shape is:
+
+```python
+"""<one line: what is augmented and why>"""
+from pathlib import Path
+
+from ade_augment import Augmenter, audio
+
+SEED = 42
+
+
+def augment(split_dir: Path) -> None:
+    aug = Augmenter(split_dir, seed=SEED, target="<split-driving target>")
+    aug.apply(audio.noise, snr_db=[15, 30])
+    aug.apply(audio.gain, db=[-6, -1])
+    aug.write()
+```
+
+- `Augmenter(split_dir, seed=..., target=..., file_column=...)`: `target`
+  names the split-driving target (needed for class balancing);
+  `file_column` is only needed when the manifest has several
+  `*_file_name` columns.
+- `aug.apply(<method>, copies=1, where={"column": value or [values]}, **params)`:
+  one call per method. `copies` variants per selected original training row
+  (per-row methods); `where` restricts the source rows, e.g. to one class.
+  Parameters given as `[low, high]` are sampled per variant; a scalar is fixed.
+  Methods are applied to originals only, never chained on derivatives.
+- Arguments must be literals or UPPER_CASE module constants.
+- The library derives every variant's seed from `SEED`, names files
+  collision-free, keeps targets and all non-transformed columns, records the
+  realized parameters and writes the lineage audit. Do not write
+  `augmentation.csv` yourself.
+- Unknown parameters, missing required ones, a `where` that selects nothing
+  and geometric methods on data with annotation columns (masks, boxes,
+  segments) raise errors; fix the call instead of working around it.
+
+Workflow:
+
+1. Freeze the canonical split first: `process(dataset_dir, output_dir)` has
+   written `train.<fmt>`/`test.<fmt>` and their assets.
+2. Choose methods and counts (next section) and write `output_dir/augment.py`.
+3. Run it from a scratch script in `/tmp`: load `output_dir/augment.py` and
+   call `augment(output_dir)`. Run it twice and confirm that
+   `train_augmented.<fmt>` and `augmentation.csv` are unchanged.
+4. Listen-free sanity check: compare durations, sample rates and RMS of a few
+   variants with their parents (from `augmentation.csv`).
+5. Validate (see below), adjust methods or counts in `augment.py` and rerun
+   until validation passes.
+
+## Choose methods
 
 Select methods, strengths and variant counts from task evidence and original
 training data, without universal numeric defaults or test-data tuning. Explain
@@ -86,129 +141,35 @@ mixing and matching feature definitions for Mel mixing; never mix splits.
 Different-class weighted labels require a different target schema and are excluded. Mixing log-Mel matrices is not
 equivalent to waveform mixing.
 
-### Generate and audit
+## Library methods
 
-Retain baseline observations and add distinct non-identity variants under the main
-prompt's training directory for the selected representation. Use supported lossless
-audio or numeric `.npy`. Check finite values and clipping; allow duration/shape
-changes only as defined by the method. Record a count policy, apply it consistently
-to comparable sources and explain ineligible cases. Do not claim augmentation
-success if no usable variants were produced. Preserve the true sample rate and
-channel layout. Changing playback rate is not pitch-preserving time stretching;
-do not relabel a sample rate to implement either operation.
+| Skill method | Library call | Parameters |
+| --- | --- | --- |
+| Noise injection | `audio.noise` | `snr_db` (SNR relative to the signal RMS) |
+| Amplitude scaling | `audio.gain` | `db`; a gain that would clip raises an error |
+| Time shifting | `audio.time_shift` | `max_fraction` of the length; silence padding, fixed length |
+| Time masking | `audio.time_mask` | `max_width` frames, `time_axis` (default 1); fill = matrix mean |
+| Frequency masking | `audio.frequency_mask` | `max_width` bands, `frequency_axis` (default 0) |
 
-Generate from original training observations only, never from earlier derivatives.
-Use a documented bounded retry policy for invalid or identity results. Check the
-saved/reloaded result: reject unchanged content and duplicates of existing training
-observations or accepted variants. Evaluation data is for final leakage checks only,
-never for method selection, parameter estimates or choosing replacements.
+Waveform methods take 8/16/32-bit PCM WAV; masking takes 2-D `.npy`
+matrices. Pitch shifting, speed changes, reverberation, Mixup and SpecAugment
+warping are **not available**: they are not byte-reproducible across library
+versions. Do not emulate them; mention them as rejected in `report.md`.
 
-One derivative row represents one complete observation. If an observation uses
-several synchronized files, apply a coherent transformation to all affected files
-and their references; skip the method if this cannot be done correctly. Keep file
-associations in aligned lists and record each changed asset in the audit.
-
-Retain source metadata as provenance, clearly distinguished from derivative
-properties. Update existing attributes describing the derivative, such as duration;
-do not add new measurement columns solely for augmentation. For Mixup, preserve
-both parents' metadata in `augmentation.csv` parameters as nested lists of named
-values. Do not copy one parent's acquisition or identity metadata into the manifest
-as though it described the mixture. Retain a shared value only when it remains
-meaningful for the derivative. Exported cells must never be empty: if an exported
-field cannot take a meaningful value for the mixture, reject that partner pair
-and explain the rule in `report.md`. Update derivable properties such as duration
-from the saved derivative. Never clear targets, required annotations or protected
-group keys to make mixing possible: reject partners with incompatible values or
-when no valid value can be retained under the task's group/split policy. Targets and
-annotations must remain valid under the scope above. Keep train/test column schemas
-identical and original rows unchanged.
-
-Report counts by class and relevant group before/after augmentation; explain any
-change caused by eligibility or count rules. Do not silently rebalance classes.
-
-Use a recorded global seed and stable `hashlib`-derived seeds per
-source/variant. Choose partners deterministically, independent of traversal order.
-Write `augmentation.csv`, with a row per changed model-input file:
-
-```text
-file_name,original_file_name,partner_file_name,technique,seed,parameters,original_sha256,partner_sha256,augmented_sha256
-```
-
-Paths are relative to `output_dir` and resolve to model-input references in training
-rows, including list-valued references. In Mel mode the original is its baseline matrix. Leave unused partner fields empty.
-Store `parameters` as a Python list of `[name, value]` pairs, using nested lists
-when needed. Serialize as valid Python list literals and read with `ast.literal_eval`;
-never use dictionaries or JSON in table cells.
-Record exact operation settings, source-file hashes, known feature settings and
-RIR provenance where applicable. For local RIRs, record the source path and hash;
-for simulated RIRs, record the algorithm, settings and seed. Record sample-rate
-alignment, normalization, wet/dry balance and tail handling; use no evaluation
-audio to estimate RIRs or noise. Do not create extra RIR files.
-
-Create `augmentation_preview.png` with a baseline and an example of each used
-method, preferably on a common suitable reference. Use consistent waveform/Mel
-axes and color scales and label actual settings/partners. Plot saved derivatives;
-do not generate separate example transformations or new spectrograms from audio.
-Do not create training rows solely for preview coverage. Keep the preview outside
-model-input directories and exclude it from manifests. Verify that it is a readable
-PNG and actually shows each used method with its baseline and recorded settings.
-
-### Validate and report
+## Validate and report
 
 Call the MCP tool `validate_augmentation` (OpenCode:
-`ade-tools_validate_augmentation`) with `run_dir=output_dir`, `modality="audio"`,
-`target_columns` set to every target that must be preserved (including alternative
-targets) and `multi_label_columns` where applicable, and `file_column="audio_file_name"`. It reads the exported
-training manifest and `augmentation.csv` itself and runs `test_augmentation_lineage` (including Mixup partners from
-`partner_file_name`) and `test_augmentation_targets`. Fix reported
-problems and repeat until `ok` is true. It does not yet run `test_augmentation_preserves_originals` or
-`test_augmentation_audit_coverage`; report these
-as not validated, never as passed. Do not import server code in the agent
-environment. If the tool is unavailable, report augmentation validation as blocked.
-The following describes the complete required checks.
+`ade-tools_validate_augmentation`) with `run_dir=output_dir`,
+`modality="audio"` and `target_columns` set to every target that must be
+preserved (including alternative targets), plus `multi_label_columns` where
+applicable. It compares `train.<fmt>` with
+`train_augmented.<fmt>` and `augmentation.csv`: originals preserved
+byte for byte, audit coverage, lineage hashes, targets preserved. Fix
+problems in `augment.py` and repeat until `ok` is true. If the tool is
+unavailable, report augmentation validation as blocked, never as passed.
 
-The required checks are the four augmentation checks in `mcp_server.validation`,
-for both waveform and Mel exports; `validate_audio` does not run them.
-Before augmentation, retain independent copies of both manifests and SHA-256
-mappings for all original training and test model-input files. Compare them with
-the reloaded final exports:
-
-- `test_augmentation_preserves_originals`: pass the before/after manifests, stable
-  unique observation `key_columns`, and both complete test-file hash mappings.
-- `test_augmentation_audit_coverage`: derive expected changed/new file paths from
-  the before/after exports independently of the audit; compare them with audited
-  paths and all exported training model-input paths. Flatten list-valued references.
-- `test_augmentation_lineage`: map each audited derivative to every original
-  training parent, including Mixup partners and additional generating parents in
-  parameters, with recorded hashes in matching order. Supply recorded result hashes
-  and independently computed original/final training-file hashes, including originals.
-
-- `test_augmentation_targets`: index original and final training tables by stable
-  observation keys and map each variant to all generating original observations.
-  Pass every target column that must be preserved, including protected alternative
-  targets, and identify multi-label columns. All parents and the variant must agree
-  on known target values; multi-label targets are compared as label sets.
-
-Beyond the main checks, verify count-policy/audit agreement, source/partner lineage,
-target and annotation validity, accurate metadata, operation-specific behavior and
-changed exported samples/features, not just different encodings. Independently
-reproduce values and hashes from recorded sources/settings/seeds. Report used and
-rejected methods, parameter/count decisions, seed, library versions, original and
-augmented counts, validation and audit/preview paths. Print training counts and
-claim success only after actual variants exist and all applicable checks pass.
-
-### Mandatory final augmentation check
-
-Immediately before the final response, re-read the system prompt's `Data
-augmentation` section and confirm that augmentation is enabled and that this skill
-was loaded. Do not infer that augmentation was disabled from the lack of generated
-variants.
-
-Confirm that additional training observations were actually exported in
-`train.csv`, `augmentation.csv` exists with at least one audit entry, and
-`augmentation_preview.png` exists and passes the preview checks above. If any
-requirement is unmet, continue the augmentation work or report a concrete
-task-specific failure; do not claim successful completion of an original-only
-export. State explicitly in `report.md` and the final response that augmentation
-was enabled and this skill was used, and report original and added training
-counts with the final check results.
+Report in `report.md`: chosen and rejected methods with evidence, parameter
+ranges, `copies`/count policy, `SEED`, original and augmented counts per class,
+validation results and the paths of `augment.py`, `train_augmented`,
+`augmentation.csv`. Claim success only after real variants exist and
+validation passes.

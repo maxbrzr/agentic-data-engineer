@@ -16,10 +16,15 @@ dependencies = [
     "opencode-ai>=0.1.0a36",
     "pandas>=3.0.3",
     "pandas-stubs~=3.0.5",
+    "pillow>=11.0.0",
+    "scikit-learn>=1.6.0",
 ]
 
 [project.scripts]
 agentic-data-engineer = "agentic_data_engineer.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentic_data_engineer", "src/ade_augment"]
 
 [build-system]
 requires = ["hatchling"]

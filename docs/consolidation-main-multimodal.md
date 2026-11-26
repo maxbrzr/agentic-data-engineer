@@ -61,13 +61,12 @@ is where we fix what does not fit yet before merging into `main`.
 
 ## Open decisions
 
-1. **Augmentation vs. `process()`.** Augmented training rows come from the
-   agent, not from `process()`, so the processor check compares only the test
-   manifest for augmented runs and records `train.*` under `not_checked`. The
-   published `train.csv` (augmented) and `Dataset.process()` output
-   (unaugmented) therefore differ. Options: move seeded augmentation into
-   `process()`; publish only the unaugmented split; or publish augmentation as
-   a separate artifact.
+1. ~~**Augmentation vs. `process()`.**~~ **Decided (option B):** `process()`
+   writes the canonical split; with `--data-augmentation` the agent adds
+   `augment.py`, built only from the new `ade_augment` library, which writes
+   `train_augmented.<fmt>` and `augmentation.csv`. The processor check covers
+   both steps. The dcat-ap-hub side is tracked in
+   [dcat-ap-hub-interface.md](dcat-ap-hub-interface.md).
 2. **Parquet and dcat-ap-hub.** The hub requires `train.csv` / `test.csv`
    (`SPLIT_FILES`). Parquet runs pass the pipeline's own check but cannot be
    re-processed by `Dataset.process()`. Extend the hub, or drop
@@ -80,10 +79,11 @@ is where we fix what does not fit yet before merging into `main`.
    validation for Pi?
 5. **Default model for OpenCode.** Main uses `kit/kit.deepseek-v4-flash`;
    Multimodal had switched to `opencode/mimo-v2.6-flash-free`.
-6. **Pillow pin.** Pillow is unpinned in `docker/processor/requirements.txt`;
-   pin it like the other packages.
+6. ~~**Pillow pin.**~~ Pinned to `pillow==12.3.0` (needed for byte-identical
+   augmented images).
 7. **Naming leftovers.** `parser_validation.py` / `test_parser_interface` still
-   say "parser" and do not check `process()`.
+   say "parser" and do not check `process()`. (`image_preview.py` was removed;
+   `ade_augment.image.write_preview` replaces it.)
 8. **Default harness wording.** Main's README said Pi was the default; the
    code default is OpenCode. The merged README says OpenCode.
 

@@ -533,7 +533,9 @@ def test_image_manifests(
         )
 
 
-def _resolve_image_path(output_dir: Path, file_name: object, split_name: str) -> Path:
+def _resolve_image_path(
+    output_dir: Path, file_name: object, split_name: str, *, folder: str = "images"
+) -> Path:
     """Resolve a safe split-relative image path inside the output directory."""
     if not isinstance(file_name, str) or not file_name.strip():
         raise ValueError(f"{split_name} contains an empty or non-string file_name.")
@@ -547,10 +549,10 @@ def _resolve_image_path(output_dir: Path, file_name: object, split_name: str) ->
         raise ValueError(
             f"{split_name} file_name must be a safe relative path: {file_name!r}."
         )
-    expected_prefix = (split_name, "images")
+    expected_prefix = (split_name, folder)
     if len(relative_path.parts) < 3 or relative_path.parts[:2] != expected_prefix:
         raise ValueError(
-            f"{split_name} file_name must stay below {split_name}/images/: "
+            f"{split_name} file_name must stay below {split_name}/{folder}/: "
             f"{file_name!r}."
         )
 
@@ -1000,7 +1002,9 @@ def test_image_augmentation_pixels(
 
     def pixel_fingerprint(file_name: str) -> tuple:
         if file_name not in fingerprints:
-            path = _resolve_image_path(root, file_name, "train")
+            # Variants written by ade_augment live in train/augmented/.
+            folder = "augmented" if file_name.startswith("train/augmented/") else "images"
+            path = _resolve_image_path(root, file_name, "train", folder=folder)
             with Image.open(path) as image:
                 image.load()
                 # Normalize ordinary color modes, preserving high-bit-depth samples.

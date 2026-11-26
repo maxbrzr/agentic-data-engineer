@@ -15,7 +15,7 @@ results; the agent calls the tools itself, as instructed by the prompt and skill
 | `validate_tabular` | `run_dir`, `target_col`, `task_type`, optional `exclude_from_numeric`, key/group/time columns, `require_chronological`, `expected_freq`/`expected_timezone` | Tabular split suite on the exported manifests: every column numeric except `exclude_from_numeric`, and no column with empty cells or infinite values. |
 | `validate_image` | `run_dir`, optional target/list columns, `file_column`, `allow_repeated_files` | Scalar-path image suite: manifests, readable files, coverage, duplicates and the augmentation preview check. |
 | `validate_audio` | `run_dir`, optional target/list columns and `file_column` | Scalar-path waveform suite: manifests, signatures, WAV structure, coverage and duplicates. |
-| `validate_augmentation` | `run_dir`, `modality` (`image`/`audio`/`tabular`), `target_columns`, optional `multi_label_columns`, `file_column` | Augmentation checks that need no pre-augmentation baseline, built from the final train manifest and `augmentation.csv`: lineage and targets (image/audio), pixels (image), targets only (tabular). Returns `ok`, `checked`, `not_checked`, `problems`. |
+| `validate_augmentation` | `run_dir`, `modality` (`image`/`audio`/`tabular`), `target_columns`, optional `multi_label_columns`, `file_column` | Checks `augment()`'s output (written by `ade_augment`) against the canonical `train.<fmt>`: originals preserved, audit coverage, lineage hashes, targets and, for images, changed pixels. Returns `ok`, `checked`, `not_checked`, `problems`. |
 
 The three modality tools return `ok` and `problems`; their suites stop at the
 first failure. Invalid run paths or missing/ambiguous manifests are MCP
@@ -26,11 +26,10 @@ These are not complete task-specific validators for all annotations. Lists of
 asset paths, Mel arrays, documents and multimodal associations need the
 additional checks described in the skills.
 
-`validate_augmentation` runs `test_augmentation_lineage`, `test_augmentation_targets`
-and `test_image_augmentation_pixels`. Not exposed yet, because they need the state
-before augmentation: `test_augmentation_preserves_originals` and
-`test_augmentation_audit_coverage`; for tabular also lineage (row hashes use an
-agent-defined serialization). The tool lists these under `not_checked`.
+`validate_augmentation` compares `train.<fmt>` (the baseline) with
+`train_augmented.<fmt>` and the `augmentation.csv` schema of `ade_augment`
+(see `docs/dcat-ap-hub-interface.md`). Only row hashes of Parquet manifests are
+not re-checked (listed under `not_checked`).
 Parser/interface and determinism checks remain in
 `agentic_data_engineer.parser_validation`, to run in the agent sandbox.
 Croissant validation remains host-side in `agentic_data_engineer.metadata.validation`.

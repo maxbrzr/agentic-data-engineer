@@ -12,18 +12,13 @@ _AUGMENTATION_DISABLED = (
     "preprocessing, splitting, copying and validation requirements unchanged."
 )
 _AUGMENTATION_ENABLED = """Data augmentation is enabled only as described by the subprompt below.
-Determine original split membership before augmentation. Augment training data
-only; never augment test or validation data and never modify raw source files.
-Keep originals and all their derivatives within the same split. Track each
-derived observation back to its source internally or in an audit sidecar.
-Preserve the authoritative target and transform associated annotations only
-when the subprompt explicitly defines a valid transformation for the task.
-Source-preservation and byte-for-byte checks still apply to originals and all
-evaluation data. For derived training observations, validate the documented
-transformation, annotation consistency and lineage instead of requiring a hash
-match with the original. Follow the remaining output and validation contracts.
-Use a recorded seed and require repeatable outputs. Document techniques,
-parameters, seed, lineage, validation results and original/augmented counts.
+Determine the canonical split with process() before augmentation. Augment
+training data only; never augment test or validation data and never modify raw
+source files or the canonical train/test manifests. Augmented training data is
+produced only by output_dir/augment.py through the ade_augment library, which
+seeds, names and audits every variant. Source-preservation and byte-for-byte
+checks still apply to originals and all evaluation data. Document techniques,
+parameters, seed, validation results and original/augmented counts.
 
 ## Augmentation subprompt
 """

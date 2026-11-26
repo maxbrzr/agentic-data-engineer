@@ -46,7 +46,7 @@ prompts/skill-based/
 ## Ausführen
 
 ```bash
-uv run --extra opencode agentic-data-engineer --example bearing --provider kit --model kit.deepseek-v4-flash
+uv run agentic-data-engineer --example bearing --provider kit --model kit.deepseek-v4-flash
 ```
 
 `system.md` ist der Standard-Prompt; `--prompt` ist nicht nötig. Skill-Änderungen
@@ -71,11 +71,14 @@ und `description` (was + wann). Neue Modalitäten zusätzlich in `system.md` unt
   Audio-Skills verwenden `validate_tabular`, `validate_image` und
   `validate_audio`; dafür muss der MCP-Server laufen (`./scripts/mcp start`).
   Pi ist noch nicht angebunden. Der Host erzwingt diese Prüfungen nicht.
-- Augmentierung wird über das MCP-Tool `validate_augmentation` geprüft (Herkunft,
-  Targets, bei Bildern Pixel; bei Tabellen nur Targets). „Originale unverändert“ und
-  „Audit vollständig“ brauchen einen Vorher-Stand und sind nicht angebunden.
+- Augmentierung ist Code: Der Agent schreibt `augment.py` (`augment(split_dir)`)
+  ausschließlich mit der Bibliothek `ade_augment` (`src/ade_augment/`). Der Host
+  prüft das statisch, packt `augment.py` und eine Kopie der Bibliothek in `data/`
+  und lässt `process()` + `augment()` isoliert neu laufen (byte-identisch).
+  `validate_augmentation` (MCP) vergleicht `train` mit `train_augmented` und
+  prüft Originale, Audit, Herkunft, Targets und bei Bildern Pixel.
 - Für Dokumente und multimodale Daten gibt es keinen Augmentierungs-Skill.
   `--data-augmentation` führt dort zu einem abgelehnten Lauf (Host verlangt
-  `augmentation.csv`); der Agent ist angewiesen, keine Augmentierung zu erfinden.
+  `augment.py`); der Agent ist angewiesen, keine Augmentierung zu erfinden.
 - Bei Pi muss das Modell die `SKILL.md` selbst lesen. `system.md` verlangt das
   ausdrücklich, garantiert ist es aber nicht.

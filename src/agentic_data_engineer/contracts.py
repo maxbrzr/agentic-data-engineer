@@ -12,6 +12,9 @@ AGENT_TRANSCRIPT_NAME = "agent_transcript.md"
 PROCESSOR_FILENAME = "processor.py"
 # Written by the agent (skill-based prompt) next to the processor.
 AGENT_REPORT_NAME = "report.md"
+# Only with --data-augmentation: augment(split_dir), built from ade_augment.
+AUGMENT_FILENAME = "augment.py"
+AUGMENTATION_AUDIT_NAME = "augmentation.csv"
 
 OUTPUT_FORMATS = ("csv", "parquet")
 
@@ -23,6 +26,12 @@ def split_file_names(output_format: str) -> tuple[str, str]:
             f"Unsupported output format {output_format!r}; choose one of {OUTPUT_FORMATS}."
         )
     return f"train.{output_format}", f"test.{output_format}"
+
+
+def augmented_train_name(output_format: str) -> str:
+    """The augmented training manifest written by augment()."""
+    split_file_names(output_format)
+    return f"train_augmented.{output_format}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +78,14 @@ class AgentRequest:
     @property
     def required_outputs(self) -> tuple[str, ...]:
         """Artifacts that must exist before the host accepts the run."""
-        return (PROCESSOR_FILENAME, *split_file_names(self.output_format))
+        outputs = (PROCESSOR_FILENAME, *split_file_names(self.output_format))
+        if self.data_augmentation:
+            outputs += (
+                AUGMENT_FILENAME,
+                augmented_train_name(self.output_format),
+                AUGMENTATION_AUDIT_NAME,
+            )
+        return outputs
 
 
 @dataclass(frozen=True, slots=True)

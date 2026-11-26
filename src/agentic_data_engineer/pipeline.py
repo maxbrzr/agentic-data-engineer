@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import ade_augment
+
+from .augment_check import check_augment_script
 from .augmentation_output import (
-    AUGMENTATION_AUDIT_NAME,
     AUGMENTATION_PREVIEW_NAME,
     augmentation_audit_error,
 )
@@ -18,6 +20,8 @@ from .contracts import (
     AGENT_LOG_NAME,
     AGENT_REPORT_NAME,
     AGENT_TRANSCRIPT_NAME,
+    AUGMENT_FILENAME,
+    AUGMENTATION_AUDIT_NAME,
     PROCESSOR_FILENAME,
     AgentHarness,
     AgentRequest,
@@ -27,6 +31,7 @@ from .contracts import (
     PipelineRunResult,
     ProcessorChecker,
     RetrievedDataset,
+    augmented_train_name,
     split_file_names,
 )
 from .retrieval import get_example, list_examples
@@ -43,6 +48,9 @@ SCRATCH_DIR_NAME = "scratch"
 DATASET_METADATA_NAME = METADATA_FILENAME
 # Directories the skills export model-input and annotation assets into.
 SPLIT_ASSET_DIRS = ("train", "test")
+# The augmentation library, vendored into augmented dataset packages.
+AUGMENT_LIBRARY_DIR = "ade_augment"
+VOCAB = "https://data.hammerhai.eu/vocab/"
 
 
 class DataEngineeringPipeline:
@@ -133,12 +141,15 @@ class DataEngineeringPipeline:
             record_url=retrieved.spec.url,
             workspace_root=self.config.workspace_root,
         )
-        package = self.build_dataset_package(output_dir, retrieved.spec)
-        # Fails the run unless dcat-ap-hub would reproduce the exported split.
-        train_name, test_name = split_file_names(output_format)
-        # Augmented training rows are produced by the agent, not by process()
-        # (see the augmentation skills), so only the test manifest is compared.
-        expected = (test_name,) if self.config.data_augmentation else (train_name, test_name)
+        augmentation = self.config.data_augmentation
+        package = self.build_dataset_package(
+            output_dir, retrieved.spec, augmentation=augmentation
+        )
+        # Fails the run unless process() (and augment()) reproduce the exports.
+        expected = list(split_file_names(output_format))
+        if augmentation:
+            # The audit holds the hash of every augmented asset.
+            expected += [augmented_train_name(output_format), AUGMENTATION_AUDIT_NAME]
         check = self.processor_checker.check(
             output_dir / SOURCE_DATA_DIR_NAME,
             {name: output_dir / name for name in expected},
@@ -146,7 +157,6 @@ class DataEngineeringPipeline:
         package["processor_check"] = {
             "checker": check.checker,
             "reproduced": sorted(check.sha256),
-            "not_checked": sorted({train_name, test_name} - set(expected)),
             "runtime": check.runtime,
         }
         source_data["dataset_package"] = package
@@ -245,6 +255,12 @@ class DataEngineeringPipeline:
             error = augmentation_audit_error(output_dir)
             if error:
                 raise ValueError(f"Augmentation is enabled, but {error}.")
+            problems = check_augment_script(output_dir / AUGMENT_FILENAME)
+            if problems:
+                raise ValueError(
+                    f"Agent run {run_id!r}: {AUGMENT_FILENAME} may only use the "
+                    "ade_augment library: " + "; ".join(problems)
+                )
 
     @staticmethod
     def _defines_process(processor_path: Path) -> bool:
@@ -270,7 +286,9 @@ class DataEngineeringPipeline:
         """
         declared = {
             PROCESSOR_FILENAME,
+            AUGMENT_FILENAME,
             *split_file_names(output_format),
+            augmented_train_name(output_format),
             *SPLIT_ASSET_DIRS,
             AGENT_REPORT_NAME,
             AUGMENTATION_AUDIT_NAME,
@@ -349,7 +367,9 @@ class DataEngineeringPipeline:
         }
 
     @classmethod
-    def build_dataset_package(cls, output_dir: Path, spec: DatasetSpec) -> dict:
+    def build_dataset_package(
+        cls, output_dir: Path, spec: DatasetSpec, *, augmentation: bool = False
+    ) -> dict:
         """
         Make <output_dir>/data a dcat-ap-hub dataset folder.
 
@@ -360,6 +380,9 @@ class DataEngineeringPipeline:
         ``Dataset.from_directory(<run>/data).process()`` works before anything
         is published. The id and processor URL are relative: they stay valid
         when the folder is published as is.
+
+        With augmentation, augment.py and a copy of the ade_augment library are
+        added and declared as ``#augmenter`` and ``#augmentation-library``.
         """
         data_dir = output_dir / SOURCE_DATA_DIR_NAME
         processor = data_dir / PROCESSOR_FILENAME
@@ -376,18 +399,84 @@ class DataEngineeringPipeline:
             raw = {"@graph": [{"@id": spec.url, "@type": "dcat:Dataset", "dct:title": spec.title}]}
             document = ai_ready_record(raw)
         document = add_processor(document)
-        metadata_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
-        return {
+        package: dict = {
             "processor": {
                 "path": f"{SOURCE_DATA_DIR_NAME}/{processor.name}",
                 "sha256": cls._sha256(processor),
             },
-            "metadata": {
-                "path": f"{SOURCE_DATA_DIR_NAME}/{metadata_path.name}",
-                "status": "draft; replaced by the published metadata",
-                "sha256": cls._sha256(metadata_path),
-            },
         }
+        if augmentation:
+            package["augmenter"], package["augmentation_library"] = cls._package_augmenter(
+                output_dir, data_dir
+            )
+            document = cls._declare_augmenter(document)
+        metadata_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        package["metadata"] = {
+            "path": f"{SOURCE_DATA_DIR_NAME}/{metadata_path.name}",
+            "status": "draft; replaced by the published metadata",
+            "sha256": cls._sha256(metadata_path),
+        }
+        return package
+
+    @classmethod
+    def _package_augmenter(cls, output_dir: Path, data_dir: Path) -> tuple[dict, dict]:
+        """Copy augment.py and vendor the ade_augment library next to it."""
+        augmenter = data_dir / AUGMENT_FILENAME
+        shutil.copy2(output_dir / AUGMENT_FILENAME, augmenter)
+        library = data_dir / AUGMENT_LIBRARY_DIR
+        shutil.rmtree(library, ignore_errors=True)
+        shutil.copytree(
+            Path(ade_augment.__file__).resolve().parent,
+            library,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        files = {
+            str(path.relative_to(output_dir)): cls._sha256(path)
+            for path in sorted(library.rglob("*"))
+            if path.is_file()
+        }
+        return (
+            {"path": f"{SOURCE_DATA_DIR_NAME}/{AUGMENT_FILENAME}", "sha256": cls._sha256(augmenter)},
+            {"path": f"{SOURCE_DATA_DIR_NAME}/{AUGMENT_LIBRARY_DIR}", "version": ade_augment.__version__, "files": files},
+        )
+
+    @staticmethod
+    def _declare_augmenter(document: dict) -> dict:
+        """
+        Add ``#augmenter`` (augment.py) and ``#augmentation-library`` to the draft.
+
+        Proposed vocabulary, see docs/dcat-ap-hub-interface.md section 6;
+        dcat-ap-hub has no ``add_augmenter()`` yet.
+        """
+        graph = document.get("@graph", [])
+        dataset = next(
+            (node for node in graph if isinstance(node, dict) and node.get("@id") == "#dataset"),
+            None,
+        )
+        if dataset is None:
+            raise ValueError("Draft record has no #dataset node to attach the augmenter to.")
+        graph.append({
+            "@id": "#augmenter",
+            "@type": "rdfs:Resource",
+            "dct:title": "Training-data augmentation",
+            "dct:description": "augment(split_dir) adds train_augmented and augmentation.csv after process().",
+            "dct:conformsTo": {"@id": VOCAB + "Augmenter"},
+            "dcat:downloadURL": {"@id": AUGMENT_FILENAME},
+            "dct:requires": {"@id": "#augmentation-library"},
+        })
+        graph.append({
+            "@id": "#augmentation-library",
+            "@type": "rdfs:Resource",
+            "dct:title": "ade_augment",
+            "dct:conformsTo": {"@id": VOCAB + "AugmentationLibrary"},
+            "dcat:downloadURL": {"@id": AUGMENT_LIBRARY_DIR + "/"},
+            "dcat:version": ade_augment.__version__,
+        })
+        relations = dataset.get("dct:relation", [])
+        if not isinstance(relations, list):
+            relations = [relations]
+        dataset["dct:relation"] = [*relations, {"@id": "#augmenter"}]
+        return document
 
     def _write_provenance(
         self,
@@ -411,6 +500,8 @@ class DataEngineeringPipeline:
             PROCESSOR_FILENAME,
             *split_file_names(self.config.output_format),
             AGENT_REPORT_NAME,
+            AUGMENT_FILENAME,
+            augmented_train_name(self.config.output_format),
             AUGMENTATION_AUDIT_NAME,
             AUGMENTATION_PREVIEW_NAME,
         )

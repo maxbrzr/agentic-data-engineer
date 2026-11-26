@@ -1,8 +1,9 @@
 import csv
 from pathlib import Path
 
+from .contracts import AUGMENTATION_AUDIT_NAME
+
 # Optional agent artifacts written only when --data-augmentation is enabled.
-AUGMENTATION_AUDIT_NAME = "augmentation.csv"
 AUGMENTATION_PREVIEW_NAME = "augmentation_preview.png"
 
 

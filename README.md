@@ -270,12 +270,34 @@ placeholder of the system prompt; the agent then loads the augmentation skill of
 the selected modality. Without the flag, an explicit no-augmentation instruction
 is inserted.
 
-Only training data may be augmented after original split membership is fixed.
-The agent must track source lineage in `augmentation.csv`, use a recorded seed
-and report techniques, parameters, counts and validation results. `process()`
-reproduces the unaugmented split only, so the isolated processor check compares
-just the test manifest for augmented runs (recorded as `not_checked` in
-provenance).
+Only training data is augmented, and only through code: the agent writes
+`augment.py` with a module-level `augment(split_dir)` that may use nothing but
+the `ade_augment` library (`src/ade_augment/`):
+
+```python
+from ade_augment import Augmenter, image
+
+SEED = 42
+
+
+def augment(split_dir):
+    aug = Augmenter(split_dir, seed=SEED, target="label")
+    aug.apply(image.horizontal_flip)
+    aug.apply(image.brightness, copies=2, where={"label": "scratch"}, factor=[0.8, 1.2])
+    aug.write()
+```
+
+The library seeds every variant from `SEED`, names files, keeps targets and
+writes `train_augmented.<fmt>` (all original rows, then the variants),
+`augmentation.csv` (lineage, realized parameters, hashes) and
+`train/augmented/`. `train.<fmt>` stays the canonical split. The host checks
+`augment.py` statically (no other imports, loops or file access), ships it with
+a copy of the library in `data/`, and re-runs `process()` + `augment()` in the
+isolated container, requiring byte-identical `train_augmented.<fmt>` and
+`augmentation.csv`. Available methods: image flips, brightness, contrast,
+small rotation, noise, blur; audio noise, gain, time shift, Mel time/frequency
+masks; tabular additive/multiplicative noise, SMOTE, random oversampling,
+smoothed bootstrap, temporal interpolation.
 
 Add `--test` to print the fully composed system prompt before the run. The
 pipeline still executes normally; this is not a dry run.
@@ -340,6 +362,8 @@ output/<example>/runs/<timestamp>__<provider>__<model>__<run-id>/
 ├── test.csv / test.parquet
 ├── train/ test/           # copied images, audio or documents, if any
 ├── report.md              # written by the agent
+├── augment.py             # only with --data-augmentation
+├── train_augmented.csv / .parquet  # only with --data-augmentation
 ├── augmentation.csv       # only with --data-augmentation
 ├── augmentation_preview.png  # only for augmented image data
 ├── scratch/               # anything else the agent left behind
@@ -348,6 +372,8 @@ output/<example>/runs/<timestamp>__<provider>__<model>__<run-id>/
 ├── data/                  # dcat-ap-hub dataset folder, added after the agent run
 │   ├── <original files>
 │   ├── processor.py       # copy of the generated processor
+│   ├── augment.py         # with augmentation: copy of augment.py
+│   ├── ade_augment/       # with augmentation: vendored library
 │   └── dcat-ap-metadata.jsonld  # draft: original metadata + processor entry
 ├── agent.log              # live agent log, written during the run
 └── agent_transcript.md    # full session transcript, written at the end

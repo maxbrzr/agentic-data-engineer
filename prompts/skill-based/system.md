@@ -379,8 +379,9 @@ schema.
     patterns identified during analysis; never read those extra files.
   - Define no class with a `process` method; dcat-ap-hub uses the module-level
     `process()` function. Do not import `dcat_ap_hub`.
-  - Augmented training observations are not produced by `process()`; see the
-    augmentation skill.
+  - `process()` never augments. With augmentation enabled, a separate
+    `augment.py` adds augmented training data afterwards (see the augmentation
+    skill); `train.{{OUTPUT_FORMAT}}` stays the canonical, unaugmented split.
 - `processor.py` contains only `parse()`, `split()`, `process()` and the imports,
   constants and small helpers needed for this dataset. Keep it specific to the actual task; do
   not build generic frameworks, format registries, classes or task dispatchers
@@ -475,9 +476,9 @@ Run the validators and checks named by the selected skill. In addition, always:
 - Call `process()` with the read-only `dataset_dir` and a fresh temporary
   output directory, and assert that the manifests it writes are byte-identical
   to `output_dir/train.{{OUTPUT_FORMAT}}` and `output_dir/test.{{OUTPUT_FORMAT}}`
-  (without augmentation). After your run, the host copies the dataset next to
-  `processor.py`, runs `process()` again in an isolated container and rejects
-  the run unless the manifests are byte-identical.
+  After your run, the host copies the dataset next to `processor.py`, runs
+  `process()` (and `augment()`, if enabled) again in an isolated container and
+  rejects the run unless the manifests are byte-identical.
 - If a tool named `check_split_manifests` is available (in OpenCode:
   `ade-tools_check_split_manifests`), call it with your output directory after
   exporting the manifests, and again after every fix, until it reports

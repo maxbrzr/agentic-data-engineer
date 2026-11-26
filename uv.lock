@@ -32,6 +32,8 @@ dependencies = [
     { name = "opencode-ai" },
     { name = "pandas" },
     { name = "pandas-stubs" },
+    { name = "pillow" },
+    { name = "scikit-learn" },
 ]
 
 [package.metadata]
@@ -44,6 +46,8 @@ requires-dist = [
     { name = "opencode-ai", specifier = ">=0.1.0a36" },
     { name = "pandas", specifier = ">=3.0.3" },
     { name = "pandas-stubs", specifier = "~=3.0.5" },
+    { name = "pillow", specifier = ">=11.0.0" },
+    { name = "scikit-learn", specifier = ">=1.6.0" },
 ]
 
 [[package]]

@@ -92,3 +92,146 @@ class DockerProcessorCheckerIntegrationTests(DockerProcessorCheckerTests):
         self.expected["test.csv"].write_text("changed\n")
         with self.assertRaisesRegex(ValueError, "does not reproduce"):
             checker.check(self.package, self.expected)
+
+
+IMAGE_PROCESSOR = """
+import shutil
+from pathlib import Path
+
+import pandas as pd
+
+
+def process(data_dir, output_dir):
+    data_dir, output_dir = Path(data_dir), Path(output_dir)
+    rows = []
+    for path in sorted((data_dir / "raw").glob("*.png")):
+        target = Path("train") / "images" / path.name
+        (output_dir / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, output_dir / target)
+        rows.append({"image_file_name": target.as_posix(), "label": path.stem[0]})
+    pd.DataFrame(rows).to_csv(output_dir / "train.csv", index=False)
+    pd.DataFrame(rows[:1]).to_csv(output_dir / "test.csv", index=False)
+"""
+
+AUGMENT = """
+from ade_augment import Augmenter, image
+
+
+def augment(split_dir):
+    aug = Augmenter(split_dir, seed=3, target="label")
+    aug.apply(image.horizontal_flip)
+    aug.apply(image.gaussian_noise, copies=2, std=[0.01, 0.05])
+    aug.apply(image.rotation, max_degrees=15)
+    aug.write()
+"""
+
+
+@unittest.skipUnless(os.environ.get("ADE_DOCKER_TESTS") == "1", "set ADE_DOCKER_TESTS=1 to run Docker")
+class DockerAugmentIntegrationTests(unittest.TestCase):
+    """process() + augment() with the vendored library reproduce byte for byte in the container."""
+
+    def test_real_container_reproduces_augmentation(self):
+        import importlib.util
+        import shutil
+
+        import numpy as np
+        from PIL import Image
+
+        import ade_augment
+
+        with tempfile.TemporaryDirectory() as temporary:
+            run = Path(temporary) / "run"
+            package = run / "data"
+            (package / "raw").mkdir(parents=True)
+            rng = np.random.default_rng(1)
+            for name in ("a1", "a2", "b1"):
+                pixels = rng.integers(0, 255, size=(12, 12, 3), dtype=np.uint8)
+                Image.fromarray(pixels, "RGB").save(package / "raw" / f"{name}.png")
+            (package / "processor.py").write_text(IMAGE_PROCESSOR)
+            (package / "augment.py").write_text(AUGMENT)
+            shutil.copytree(
+                Path(ade_augment.__file__).parent, package / "ade_augment",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+
+            # The agent's exports, produced on the host with the same code.
+            def load(path, name):
+                spec = importlib.util.spec_from_file_location(path.stem + "_host", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                return getattr(module, name)
+
+            load(package / "processor.py", "process")(package, run)
+            load(package / "augment.py", "augment")(run)
+            names = ("train.csv", "test.csv", "train_augmented.csv", "augmentation.csv")
+            expected = {name: run / name for name in names}
+
+            result = DockerProcessorChecker(ROOT).check(package, expected)
+            self.assertEqual(sorted(names), sorted(result.sha256))
+
+
+TABULAR_PROCESSOR = """
+from pathlib import Path
+
+import pandas as pd
+
+
+def process(data_dir, output_dir):
+    frame = pd.read_csv(Path(data_dir) / "raw.csv", float_precision="round_trip")
+    frame.iloc[:40].to_csv(Path(output_dir) / "train.csv", index=False)
+    frame.iloc[40:].to_csv(Path(output_dir) / "test.csv", index=False)
+"""
+
+TABULAR_AUGMENT = """
+from ade_augment import Augmenter, tabular
+
+
+def augment(split_dir):
+    aug = Augmenter(split_dir, seed=9, target="failure")
+    aug.apply(tabular.additive_noise, columns=["temp", "load"], std={"temp": 0.3, "load": 1})
+    aug.apply(tabular.multiplicative_noise, columns=["temp"], sigma=[0.01, 0.05])
+    aug.apply(tabular.smote, columns=["temp", "load"], balance=True)
+    aug.apply(tabular.smoothed_bootstrap, columns=["temp"], bandwidth=0.3, target_counts={"0": 40})
+    aug.write()
+"""
+
+
+@unittest.skipUnless(os.environ.get("ADE_DOCKER_TESTS") == "1", "set ADE_DOCKER_TESTS=1 to run Docker")
+class DockerTabularAugmentIntegrationTests(unittest.TestCase):
+    def test_real_container_reproduces_tabular_augmentation(self):
+        import importlib.util
+        import shutil
+
+        import numpy as np
+        import pandas as pd
+
+        import ade_augment
+
+        with tempfile.TemporaryDirectory() as temporary:
+            run = Path(temporary) / "run"
+            package = run / "data"
+            package.mkdir(parents=True)
+            rng = np.random.default_rng(4)
+            pd.DataFrame({
+                "temp": rng.normal(60, 7, 50).round(3),
+                "load": rng.integers(10, 90, 50),
+                "failure": (rng.random(50) < 0.25).astype(int),
+            }).to_csv(package / "raw.csv", index=False)
+            (package / "processor.py").write_text(TABULAR_PROCESSOR)
+            (package / "augment.py").write_text(TABULAR_AUGMENT)
+            shutil.copytree(
+                Path(ade_augment.__file__).parent, package / "ade_augment",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+
+            def load(path, name):
+                spec = importlib.util.spec_from_file_location(path.stem + "_host", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                return getattr(module, name)
+
+            load(package / "processor.py", "process")(package, run)
+            load(package / "augment.py", "augment")(run)
+            names = ("train.csv", "test.csv", "train_augmented.csv", "augmentation.csv")
+            result = DockerProcessorChecker(ROOT).check(package, {n: run / n for n in names})
+            self.assertEqual(sorted(names), sorted(result.sha256))

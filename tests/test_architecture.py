@@ -504,7 +504,6 @@ class PipelineArchitectureTests(unittest.TestCase):
                 {
                     "checker": "fake-processor-check",
                     "reproduced": ["test.csv", "train.csv"],
-                    "not_checked": [],
                     "runtime": "fake",
                 },
                 package["processor_check"],
@@ -545,44 +544,88 @@ class PipelineArchitectureTests(unittest.TestCase):
             for name in ("report.md", "augmentation.csv", "train", "test", "train.parquet"):
                 self.assertTrue((output_dir / name).exists(), name)
 
-    def test_augmented_run_checks_only_the_test_manifest(self):
+    def _augmenting_pipeline(self, root, augment_source):
         class AugmentingHarness(FakeHarness):
             def run(self, request, model):
                 result = super().run(request, model)
-                (request.output_dir / "augmentation.csv").write_text(
-                    "source,derived\na,b\n", encoding="utf-8"
+                out = request.output_dir
+                (out / "augment.py").write_text(augment_source, encoding="utf-8")
+                (out / "train_augmented.csv").write_text(
+                    "feature,target\n1,0\n1,0\n", encoding="utf-8"
+                )
+                (out / "augmentation.csv").write_text(
+                    "row_index,technique\n1,tabular.random_oversampling\n", encoding="utf-8"
                 )
                 return result
 
+        prompt = root / "agent.md"
+        prompt.write_text("System prompt", encoding="utf-8")
+        (root / "augmentation.md").write_text("Augment.", encoding="utf-8")
         checker = FakeProcessorChecker()
+        pipeline = DataEngineeringPipeline(
+            retriever=FakeRetriever(),
+            harness=AugmentingHarness(),
+            metadata_generator=FakeMetadataGenerator(),
+            processor_checker=checker,
+            config=PipelineConfig(
+                workspace_root=root,
+                prompt_path=prompt,
+                model=ModelConfig("provider", "model"),
+                data_augmentation=True,
+            ),
+        )
+        return pipeline, checker
+
+    VALID_AUGMENT = (
+        "from ade_augment import Augmenter, tabular\n\n"
+        "SEED = 42\n\n"
+        "def augment(split_dir):\n"
+        "    aug = Augmenter(split_dir, seed=SEED, target='target')\n"
+        "    aug.apply(tabular.random_oversampling, balance=True)\n"
+        "    aug.write()\n"
+    )
+
+    def test_augmented_run_checks_and_packages_augment(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
-            prompt = root / "agent.md"
-            prompt.write_text("System prompt", encoding="utf-8")
-            (root / "augmentation.md").write_text("Augment.", encoding="utf-8")
-            pipeline = DataEngineeringPipeline(
-                retriever=FakeRetriever(),
-                harness=AugmentingHarness(),
-                metadata_generator=FakeMetadataGenerator(),
-                processor_checker=checker,
-                config=PipelineConfig(
-                    workspace_root=root,
-                    prompt_path=prompt,
-                    model=ModelConfig("provider", "model"),
-                    data_augmentation=True,
-                ),
-            )
+            pipeline, checker = self._augmenting_pipeline(root, self.VALID_AUGMENT)
 
             result = pipeline.run_spec(TCM_SPEC)
 
-            self.assertEqual(["test.csv"], list(checker.calls[0][1]))
+            self.assertEqual(
+                ["train.csv", "test.csv", "train_augmented.csv", "augmentation.csv"],
+                list(checker.calls[0][1]),
+            )
+            data = result.provenance_path.parent / "data"
+            self.assertTrue((data / "augment.py").is_file())
+            self.assertTrue((data / "ade_augment" / "__init__.py").is_file())
+            self.assertFalse(list((data / "ade_augment").rglob("__pycache__")))
+            record = json.loads((data / "dcat-ap-metadata.jsonld").read_text(encoding="utf-8"))
+            ids = {node["@id"] for node in record["@graph"]}
+            self.assertLessEqual({"#augmenter", "#augmentation-library"}, ids)
+            dataset = next(n for n in record["@graph"] if n["@id"] == "#dataset")
+            self.assertIn({"@id": "#augmenter"}, dataset["dct:relation"])
             provenance = json.loads(result.provenance_path.read_text(encoding="utf-8"))
-            check = provenance["source_data"]["dataset_package"]["processor_check"]
-            self.assertEqual(["train.csv"], check["not_checked"])
-            self.assertIn("augmentation.csv", provenance["artifacts"])
+            package = provenance["source_data"]["dataset_package"]
+            self.assertEqual("data/augment.py", package["augmenter"]["path"])
+            self.assertIn("data/ade_augment/_core.py", package["augmentation_library"]["files"])
+            for name in ("augment.py", "train_augmented.csv", "augmentation.csv"):
+                self.assertIn(name, provenance["artifacts"])
             self.assertTrue(provenance["options"]["data_augmentation"])
 
-    def test_augmented_run_without_audit_is_rejected(self):
+    def test_augment_script_outside_the_library_is_rejected(self):
+        source = (
+            "import numpy as np\n\n"
+            "def augment(split_dir):\n"
+            "    np.random.seed(0)\n"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pipeline, checker = self._augmenting_pipeline(Path(temp_dir).resolve(), source)
+            with self.assertRaisesRegex(ValueError, "ade_augment library"):
+                pipeline.run_spec(TCM_SPEC)
+            self.assertEqual([], checker.calls)
+
+    def test_augmented_run_without_augment_outputs_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
             prompt = root / "agent.md"
@@ -600,7 +643,7 @@ class PipelineArchitectureTests(unittest.TestCase):
                     data_augmentation=True,
                 ),
             )
-            with self.assertRaisesRegex(ValueError, "augmentation.csv is missing"):
+            with self.assertRaisesRegex(ValueError, "augment.py"):
                 pipeline.run_spec(TCM_SPEC)
 
     def test_retriever_downloads_from_packaged_metadata_and_reuses_it(self):
