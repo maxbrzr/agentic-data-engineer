@@ -9,11 +9,6 @@ _EXAMPLE_DATASETS = {
         url="https://data.hammerhai.eu/de/dataset/10-5281-zenodo-6364950",
         metadata_resource="metadata/copper-rings-insertion-attempts.jsonld",
     ),
-    "critical-manufacturing": DatasetSpec(
-        key="critical-manufacturing",
-        title="Critical Manufacturing (local CSV)",
-        url="urn:local:critical-manufacturing",
-    ),
     "Vale - Semantic Terrain Segmentation": DatasetSpec(
         key="Vale - Semantic Terrain Segmentation",
         title="Vale - Semantic Terrain Segmentation",

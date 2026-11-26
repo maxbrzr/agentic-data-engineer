@@ -110,7 +110,6 @@ class CatalogAndRetrievalTests(unittest.TestCase):
         self.assertIn("copper-rings-insertion-attempts", EXAMPLE_DATASETS)
         self.assertIn("machine-predictive-maintenance-classification", EXAMPLE_DATASETS)
         self.assertIn("bearing", EXAMPLE_DATASETS)
-        self.assertIn("critical-manufacturing", EXAMPLE_DATASETS)
 
     def test_unknown_example_fails(self):
         with self.assertRaisesRegex(KeyError, "Unknown example"):
@@ -443,7 +442,7 @@ class OpencodeAdapterTests(unittest.TestCase):
             data_dir.mkdir()
             output_dir = root / "output"
             artifact_dir = output_dir
-            spec = get_example("critical-manufacturing")
+            spec = get_example("bearing")
             request = AgentRequest(
                 dataset=RetrievedDataset(spec, data_dir, spec.title),
                 output_dir=output_dir,

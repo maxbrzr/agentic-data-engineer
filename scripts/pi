@@ -3,7 +3,7 @@ set -eu
 
 usage() {
     echo "Usage: scripts/pi run <example-key> <request-file>" >&2
-    echo "Example keys: copper-rings-insertion-attempts, critical-manufacturing, Vale - Semantic Terrain Segmentation, printed-paper-scratches, bearing, machine-predictive-maintenance-classification, Workpieces image dataset" >&2
+    echo "Example keys: copper-rings-insertion-attempts, Vale - Semantic Terrain Segmentation, printed-paper-scratches, bearing, machine-predictive-maintenance-classification, Workpieces image dataset" >&2
     exit 2
 }
 
@@ -12,7 +12,7 @@ example_key=${2:-}
 request_file=${3:-}
 
 case "$example_key" in
-    copper-rings-insertion-attempts|critical-manufacturing|"Vale - Semantic Terrain Segmentation"|printed-paper-scratches|bearing|machine-predictive-maintenance-classification|"Workpieces image dataset") ;;
+    copper-rings-insertion-attempts|"Vale - Semantic Terrain Segmentation"|printed-paper-scratches|bearing|machine-predictive-maintenance-classification|"Workpieces image dataset") ;;
     *) usage ;;
 esac
 

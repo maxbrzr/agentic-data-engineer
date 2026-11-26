@@ -5,7 +5,7 @@ usage() {
     echo "Usage: scripts/opencode start <example-key> <run-dir>" >&2
     echo "       scripts/opencode {stop|logs|status|probe|config} <example-key>" >&2
     echo "<run-dir> must be an existing directory directly below output/<example-key>/runs/." >&2
-    echo "Example keys: copper-rings-insertion-attempts, critical-manufacturing, Vale - Semantic Terrain Segmentation, printed-paper-scratches, bearing, machine-predictive-maintenance-classification, Workpieces image dataset" >&2
+    echo "Example keys: copper-rings-insertion-attempts, Vale - Semantic Terrain Segmentation, printed-paper-scratches, bearing, machine-predictive-maintenance-classification, Workpieces image dataset" >&2
     exit 2
 }
 
@@ -19,7 +19,7 @@ case "$command_name" in
 esac
 
 case "$example_key" in
-    copper-rings-insertion-attempts|critical-manufacturing|"Vale - Semantic Terrain Segmentation"|printed-paper-scratches|bearing|machine-predictive-maintenance-classification|"Workpieces image dataset") ;;
+    copper-rings-insertion-attempts|"Vale - Semantic Terrain Segmentation"|printed-paper-scratches|bearing|machine-predictive-maintenance-classification|"Workpieces image dataset") ;;
     *) usage ;;
 esac
 

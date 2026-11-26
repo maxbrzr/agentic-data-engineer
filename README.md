@@ -21,7 +21,6 @@ The current version supports seven configured examples. Not implemented yet:
 | `copper-rings-insertion-attempts` | Multimodal: RGB images, robot pose and force/torque data (Zenodo) |
 | `machine-predictive-maintenance-classification` | Simple CSV, machine failure classification ([HammerHAI](https://data.hammerhai.eu/de/dataset/1697740), Kaggle download) |
 | `Workpieces image dataset` | Image classification, workpiece surface defects (Zenodo) |
-| `critical-manufacturing` | Local CSV |
 | `Vale - Semantic Terrain Segmentation` | Image segmentation |
 | `printed-paper-scratches` | Printed-paper image defects |
 | `bearing` | Audio anomaly detection |
