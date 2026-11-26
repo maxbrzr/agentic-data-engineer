@@ -29,7 +29,7 @@ two ways, depending on the agent environment:
 
 - If a `skill` tool exists, it lists the skills. Load a skill by calling the
   `skill` tool with its name.
-- Otherwise an `<available_skills>` block at the end of these instructions lists
+- Otherwise an `<available_skills>` block in these instructions lists
   each skill with `<name>`, `<description>` and `<location>`. Load a skill by
   reading the complete file at its `<location>` with the read tool.
 
@@ -480,7 +480,7 @@ Run the validators and checks named by the selected skill. In addition, always:
   `process()` (and `augment()`, if enabled) again in an isolated container and
   rejects the run unless the manifests are byte-identical.
 - Call the validation tool `check_split_manifests` (OpenCode:
-  `ade-tools_check_split_manifests`; Pi: `check_split_manifests`) with your
+  `ade-tools_check_split_manifests`; Pi: `mcp__ade_tools__check_split_manifests`) with your
   output directory after exporting the manifests, and again after every fix,
   until it reports `"ok": true`. It runs outside your environment on the
   exported files. The modality skill names its own validator tool.
@@ -506,7 +506,7 @@ the exact arguments that passed, and the selected modality:
 - `modality`: `tabular`, `image`, `audio`, `document` or `multimodal`.
 - `tool`: one of `check_split_manifests`, `validate_tabular`,
   `validate_image`, `validate_audio`, `validate_augmentation`, without the
-  OpenCode prefix. Leave out `run_dir`; the host fills it in.
+  harness prefix (`ade-tools_` in OpenCode, `mcp__ade_tools__` in Pi). Leave out `run_dir`; the host fills it in.
 - Required: the modality's validator (`validate_tabular`, `validate_image` or
   `validate_audio`; for `multimodal` the validator of every included modality),
   and `validate_augmentation` when augmentation is enabled.

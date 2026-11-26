@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "ade-tools": {
+      "url": "http://mcp-server:8000/mcp",
+      "exposure": "direct",
+      "timeout": 900,
+      "description": "Validation tools for exported train/test splits and augmentation"
+    }
+  },
+  "autoEnableCodemode": false
+}

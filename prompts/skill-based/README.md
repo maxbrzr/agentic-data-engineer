@@ -70,8 +70,8 @@ kebab-case) and `description` (what + when). For a new modality, also add it to
 - The data validators live in the MCP server (`mcp_server/`). The tabular,
   image and audio skills use `validate_tabular`, `validate_image` and
   `validate_audio`; the MCP server must be running (`./scripts/mcp start`).
-  OpenCode calls them natively, Pi through the extension
-  `docker/pi/extensions/ade-tools.ts`. The agent lists its calls in
+  OpenCode calls them as `ade-tools_<tool>`, Pi through its built-in MCP
+  support (`docker/pi/mcp.json`) as `mcp__ade_tools__<tool>`. The agent lists its calls in
   `validation.json`; after the run the host executes them again and hands
   failures back to the agent session.
 - Augmentation is code: the agent writes `augment.py` (`augment(split_dir)`)

@@ -4,13 +4,11 @@ Research as of 2026-11-25. None of this is implemented yet. Several points were
 checked in advance (without changing the project, in a scratch directory): see
 "Checked in advance".
 
-> **Update 2026-11-26 (consolidation branch):** Pi on 0.82.1 now reaches the MCP
-> validation tools through our own extension `docker/pi/extensions/ade-tools.ts`
-> (0.82.1 has no MCP support). Phase 2 below can replace that extension with
-> Pi's built-in MCP (`-e builtin:mcp`) once Pi is upgraded. Pi tool names would
-> then change to `mcp__ade_tools__<tool>`: update `docker/pi/runner.py`
-> (`--tools`), the skills and `system.md`. The host's `validation.json` replay
-> uses plain tool names and is unaffected.
+> **Status 2026-11-26 (consolidation branch):** phases 1 and 2 are done:
+> Pi runs 1.6.1 with its built-in MCP (`docker/pi/mcp.json`, `-e builtin:mcp`,
+> tools `mcp__ade_tools__<tool>`); the interim extension `ade-tools.ts` is
+> removed. Phase 3 (OpenCode 1.19.6) is done as well. Phase 4 (OpenCode 2) is
+> deferred. The sections below are the original plan.
 
 ## Summary
 

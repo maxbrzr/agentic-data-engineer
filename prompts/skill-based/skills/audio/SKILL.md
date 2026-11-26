@@ -102,7 +102,7 @@ not load that skill.
 ## Validation
 
 For scalar `audio_file_name` values in waveform mode, call the MCP tool
-`validate_audio` (Pi: same name; OpenCode: `ade-tools_validate_audio`) with
+`validate_audio` (Pi: `mcp__ade_tools__validate_audio`; OpenCode: `ade-tools_validate_audio`) with
 `run_dir=output_dir` and `file_column="audio_file_name"`. Fix reported problems
 until `ok` is true. If the tool is unavailable, report validation as blocked,
 not passed. Pass `target_col=split_target_col` for

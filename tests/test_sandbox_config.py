@@ -225,10 +225,15 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("raw data mount is writable", entrypoint)
         self.assertIn("output mount is not writable", entrypoint)
         self.assertIn("request file is outside", entrypoint)
-        self.assertIn('"read,bash,edit,write,grep,find,ls," + ",".join(ADE_TOOLS)', runner)
-        # Only the explicit ade-tools extension loads; no discovery.
+        self.assertIn('"read,bash,edit,write,grep,find,ls," + ADE_TOOLS', runner)
+        self.assertIn('ADE_TOOLS = "mcp__ade_tools__*"', runner)
+        # Only Pi's built-in MCP extension loads; no discovery.
         self.assertIn('"--no-extensions"', runner)
-        self.assertIn('"/etc/pi/extensions/ade-tools.ts"', runner)
+        self.assertIn('"builtin:mcp"', runner)
+        mcp = json.loads((ROOT / "docker" / "pi" / "mcp.json").read_text(encoding="utf-8"))
+        server = mcp["mcpServers"]["ade-tools"]
+        self.assertEqual("http://mcp-server:8000/mcp", server["url"])
+        self.assertEqual("direct", server["exposure"])
         compose = (ROOT / "compose.pi.yml").read_text(encoding="utf-8")
         self.assertIn("- ade-mcp", compose)
         self.assertIn("stdin=subprocess.DEVNULL", runner)

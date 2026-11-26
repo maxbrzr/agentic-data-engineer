@@ -254,10 +254,9 @@ uv run agentic-data-engineer \
 ```
 
 Pi starts a disposable container for each turn and stores its session in the
-run directory. Pi has no built-in MCP support, so the extension
-`docker/pi/extensions/ade-tools.ts` lists the MCP server's tools at startup and
-registers them as Pi tools with the same names (`check_split_manifests`,
-`validate_tabular`, ...).
+run directory. Pi (1.6.1) connects to the MCP validation server with its
+built-in MCP support (`docker/pi/mcp.json`, loaded with `-e builtin:mcp`); the
+tools appear as `mcp__ade_tools__<tool>`.
 
 ## Optional data augmentation
 
@@ -432,10 +431,9 @@ record's own URL.
 ## MCP validation server
 
 The dataset validators run in a separate, long-lived MCP server (`mcp_server/`).
-Both harnesses call them while they work: OpenCode as `ade-tools_<tool>`, Pi
-through its `ade-tools` extension under the plain tool names
-(`check_split_manifests`, `validate_tabular`, `validate_image`,
-`validate_audio`, `validate_augmentation`).
+Both harnesses call them while they work: OpenCode as `ade-tools_<tool>`, Pi as
+`mcp__ade_tools__<tool>` (`check_split_manifests`, `validate_tabular`,
+`validate_image`, `validate_audio`, `validate_augmentation`).
 
 The host uses the same server after the agent reports completion. The agent
 declares the calls it ran in `validation.json` (modality plus tool and

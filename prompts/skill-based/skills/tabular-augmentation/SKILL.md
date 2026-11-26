@@ -176,7 +176,7 @@ excluded, which `augment()` never sees.
 
 ## Validate and report
 
-Call the MCP tool `validate_augmentation` (Pi: same name; OpenCode:
+Call the MCP tool `validate_augmentation` (Pi: `mcp__ade_tools__validate_augmentation`; OpenCode:
 `ade-tools_validate_augmentation`) with `run_dir=output_dir`,
 `modality="tabular"` and `target_columns` set to every target that must be
 preserved (including alternative targets), plus `multi_label_columns` where

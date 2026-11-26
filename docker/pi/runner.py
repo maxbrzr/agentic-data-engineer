@@ -7,14 +7,10 @@ import sys
 from pathlib import Path
 
 
-# Validation tools registered by /etc/pi/extensions/ade-tools.ts (MCP server).
-ADE_TOOLS = (
-    "check_split_manifests",
-    "validate_tabular",
-    "validate_image",
-    "validate_audio",
-    "validate_augmentation",
-)
+# MCP validation tools of the ade-tools server (/etc/pi/mcp.json, exposure
+# "direct"). Pi names them mcp__ade_tools__<tool>; --tools must match them,
+# otherwise MCP tools are never declared to the model.
+ADE_TOOLS = "mcp__ade_tools__*"
 
 
 def main() -> int:
@@ -45,9 +41,9 @@ def main() -> int:
         str(session_dir),
         "--no-context-files",
         "--no-extensions",
-        # Explicit extension: the MCP validation tools (Pi has no built-in MCP).
+        # Only the built-in MCP extension (no discovery, no codemode/tool search).
         "-e",
-        "/etc/pi/extensions/ade-tools.ts",
+        "builtin:mcp",
         "--no-skills",
         # Explicit skill paths still load with --no-skills (no other discovery).
         "--skill",
@@ -56,7 +52,7 @@ def main() -> int:
         "--no-themes",
         "--no-approve",
         "--tools",
-        "read,bash,edit,write,grep,find,ls," + ",".join(ADE_TOOLS),
+        "read,bash,edit,write,grep,find,ls," + ADE_TOOLS,
         "--system-prompt",
         request["system_prompt"],
     ]

@@ -178,7 +178,7 @@ not load that skill.
 
 ## Validation
 
-Call the MCP tool `validate_tabular` (Pi: same name; OpenCode: `ade-tools_validate_tabular`)
+Call the MCP tool `validate_tabular` (Pi: `mcp__ade_tools__validate_tabular`; OpenCode: `ade-tools_validate_tabular`)
 with `run_dir=output_dir`, `target_col=split_target_col`,
 `task_type="classification"` or `"regression"`, and the appropriate
 `exclude_from_numeric`, `key_columns`, `group_columns`, `time_col` and

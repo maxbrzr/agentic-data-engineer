@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: docker/pi/Dockerfile
       args:
-        PI_VERSION: "${PI_VERSION:-0.82.1}"
+        PI_VERSION: "${PI_VERSION:-1.6.1}"
     init: true
     user: "${ADE_UID:-1000}:${ADE_GID:-1000}"
     working_dir: "${ADE_ROOT:?Set ADE_ROOT to the absolute repository path}"
@@ -17,8 +17,6 @@ services:
       ADE_DATA_ROOT: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
       ADE_OUTPUT_DIR: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"
       PI_REQUEST_FILE: "${PI_REQUEST_FILE:?Set PI_REQUEST_FILE}"
-      # MCP validation server, used by /etc/pi/extensions/ade-tools.ts.
-      ADE_MCP_URL: http://mcp-server:8000/mcp
     env_file:
       - path: .env
         required: false

@@ -41,5 +41,7 @@ esac
 
 mkdir -p "$PI_CODING_AGENT_DIR"
 cp /etc/pi/models.json "$PI_CODING_AGENT_DIR/models.json"
+# MCP validation server (ade-tools); Pi reads user-level servers from here.
+cp /etc/pi/mcp.json "$PI_CODING_AGENT_DIR/mcp.json"
 
 exec "$@"
