@@ -124,8 +124,8 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             marker = {
                 "example_key": "chemical-process-safety",
-                "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
+                "data_root": "/workspace/data/chemical-process-safety",
+                "output_dir": "/workspace/output/chemical-process-safety/runs/run-1",
                 "data_read_only": True,
                 "output_writable": True,
             }
@@ -150,8 +150,8 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             run_dir = root / "output" / "chemical-process-safety" / "runs" / "run-1"
             marker = {
                 "example_key": "chemical-process-safety",
-                "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
+                "data_root": "/workspace/data/chemical-process-safety",
+                "output_dir": "/workspace/output/chemical-process-safety/runs/run-1",
                 "data_read_only": True,
                 "output_writable": True,
             }
@@ -205,8 +205,8 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             expected_digest = hashlib.sha256(config_path.read_bytes()).hexdigest()
             base_marker = {
                 "example_key": "chemical-process-safety",
-                "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
+                "data_root": "/workspace/data/chemical-process-safety",
+                "output_dir": "/workspace/output/chemical-process-safety/runs/run-1",
                 "data_read_only": True,
                 "output_writable": True,
             }
@@ -286,8 +286,8 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             )
             marker = {
                 "example_key": "chemical-process-safety",
-                "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
+                "data_root": "/workspace/data/chemical-process-safety",
+                "output_dir": "/workspace/output/chemical-process-safety/runs/run-1",
                 "data_read_only": True,
                 "output_writable": True,
                 "configured_providers": ["gwdg"],
@@ -336,8 +336,8 @@ class OpencodeSandboxManagerTests(unittest.TestCase):
             )
             marker = {
                 "example_key": "chemical-process-safety",
-                "data_root": str(root / "data" / "chemical-process-safety"),
-                "output_dir": str(root / "output" / "chemical-process-safety" / "runs" / "run-1"),
+                "data_root": "/workspace/data/chemical-process-safety",
+                "output_dir": "/workspace/output/chemical-process-safety/runs/run-1",
                 "data_read_only": True,
                 "output_writable": True,
                 "configured_providers": ["kit"],

@@ -6,10 +6,11 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.request import urlopen
 
+from ..sandbox_paths import SANDBOX_ROOT, is_sandbox_path, to_sandbox
 from .provider_env import (
     PROVIDER_ENV_REQUIREMENTS,
     require_provider_environment,
@@ -46,14 +47,14 @@ def read_sandbox_attestation(
     ):
         raise ValueError("sandbox attestation has no valid live-mount probe")
 
-    output_dir = Path(output_value).resolve()
     expected_output_dir = expected_output_dir.resolve()
+    output_dir = _host_mount(output_value, expected_output_dir)
     if output_dir != expected_output_dir and not _is_within(
         expected_output_dir,
         output_dir,
     ):
         raise ValueError(
-            f"sandbox output mount is {output_dir}, which does not contain "
+            f"sandbox output mount is {output_value}, which does not contain "
             f"the requested output {expected_output_dir}"
         )
 
@@ -73,6 +74,22 @@ def read_sandbox_attestation(
             "sandbox output bind is stale: host and container probe tokens differ"
         )
     return marker
+
+
+def _host_mount(container_value: str, expected_host: Path) -> Path:
+    """
+    Host folder behind the container's output mount.
+
+    The marker names ``/workspace/output/<key>/runs/<run>``; its trailing parts
+    match the expected host run folder, which gives the host side without the
+    container ever seeing a host path. Host paths (no sandbox) pass through.
+    """
+    if not is_sandbox_path(container_value):
+        return Path(container_value).resolve()
+    tail = PurePosixPath(container_value).relative_to(SANDBOX_ROOT).parts
+    if tail and expected_host.parts[-len(tail):] == tail:
+        return Path(*expected_host.parts[: len(expected_host.parts) - len(tail)]).joinpath(*tail)
+    return Path("/nonexistent-sandbox-mount").joinpath(*tail)
 
 
 def _is_within(path: Path, parent: Path) -> bool:
@@ -191,9 +208,10 @@ class OpencodeSandboxManager:
         required_provider: str | None = None,
     ) -> bool:
         """Whether the running container already mounts this run directory and data folder."""
-        expected_data = (
-            self.project_root / "data" / (data_dir_name or example_key)
-        ).resolve()
+        expected_data = to_sandbox(
+            self.project_root / "data" / (data_dir_name or example_key), self.project_root
+        )
+        expected_container_output = to_sandbox(expected_output, self.project_root)
         try:
             marker = self.attestation_reader(
                 str(self.attestation_url),
@@ -213,8 +231,8 @@ class OpencodeSandboxManager:
         )
         return (
             marker.get("example_key") == example_key
-            and self._path(marker.get("data_root")) == expected_data
-            and self._path(marker.get("output_dir")) == expected_output
+            and marker.get("data_root") == expected_data
+            and marker.get("output_dir") == expected_container_output
             and marker.get("data_read_only") is True
             and marker.get("output_writable") is True
             and (

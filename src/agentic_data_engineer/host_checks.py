@@ -151,9 +151,17 @@ def run_host_checks(
     output_dir: Path,
     *,
     augmentation: bool,
+    tool_run_dir: str | None = None,
 ) -> tuple[list[str], list[dict]]:
-    """Replay the declared checks plus the mandatory ones; returns (problems, records)."""
+    """
+    Replay the declared checks plus the mandatory ones; returns (problems, records).
+
+    ``output_dir`` is the host run folder (``validation.json`` is read there);
+    ``tool_run_dir`` is the same folder as the MCP server sees it
+    (``/workspace/...``), defaulting to the host path.
+    """
     output_dir = Path(output_dir).resolve()
+    tool_run_dir = tool_run_dir or str(output_dir)
     plan, problems = read_plan(output_dir)
     if plan is None:
         return problems, []
@@ -171,7 +179,7 @@ def run_host_checks(
     calls += [c for c in declared if c["tool"] != "check_split_manifests"]
     records = []
     for call in calls:
-        arguments = {**call.get("arguments", {}), "run_dir": str(output_dir)}
+        arguments = {**call.get("arguments", {}), "run_dir": tool_run_dir}
         record = {"tool": call["tool"], "arguments": {k: v for k, v in arguments.items() if k != "run_dir"}}
         try:
             result = runner.call(call["tool"], arguments)

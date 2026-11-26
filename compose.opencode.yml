@@ -7,7 +7,7 @@ services:
         OPENCODE_VERSION: "${OPENCODE_VERSION:-1.19.6}"
     init: true
     user: "${ADE_UID:-1000}:${ADE_GID:-1000}"
-    working_dir: "${ADE_ROOT:?Set ADE_ROOT to the absolute repository path}"
+    working_dir: /workspace
     command:
       - opencode
       - serve
@@ -22,8 +22,8 @@ services:
       XDG_STATE_HOME: /tmp/opencode-state
       OPENCODE_CONFIG: /etc/opencode/opencode.json
       ADE_EXAMPLE_KEY: "${EXAMPLE_KEY:?Set EXAMPLE_KEY}"
-      ADE_DATA_ROOT: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
-      ADE_OUTPUT_DIR: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"
+      ADE_DATA_ROOT: "/workspace/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
+      ADE_OUTPUT_DIR: "/workspace/output/${EXAMPLE_KEY}/runs/${RUN_NAME:?Set RUN_NAME}"
       ADE_SANDBOX_MARKER: /tmp/agentic-data-engineer-sandbox.json
     env_file:
       - path: .env
@@ -37,16 +37,17 @@ services:
       - default
       - ade-mcp
     volumes:
-      # Preserve the absolute paths sent by the host pipeline. These are direct,
-      # non-nested bind mounts; the host repository itself is not mounted. The
-      # output bind is the single run directory, so earlier runs stay invisible.
+      # Neutral /workspace paths (see sandbox_paths.py), so no host path reaches
+      # the agent. Direct, non-nested bind mounts; the repository itself is not
+      # mounted. The output bind is the single run directory, so earlier runs
+      # stay invisible.
       - type: bind
-        source: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
-        target: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
+        source: "${ADE_ROOT:?Set ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
+        target: "/workspace/data/${DATA_DIR_NAME}"
         read_only: true
       - type: bind
         source: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"
-        target: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"
+        target: "/workspace/output/${EXAMPLE_KEY}/runs/${RUN_NAME:?Set RUN_NAME}"
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=1g,mode=1777

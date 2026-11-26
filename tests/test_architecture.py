@@ -21,6 +21,7 @@ from agentic_data_engineer.contracts import (
 )
 from agentic_data_engineer.pipeline import DataEngineeringPipeline
 from agentic_data_engineer.retrieval.catalog import CATALOG_URL
+from agentic_data_engineer.sandbox_paths import to_host, to_sandbox
 from agentic_data_engineer.retrieval import (
     DcatApHubRetriever,
     EXAMPLE_DATASETS,
@@ -411,7 +412,10 @@ class PipelineArchitectureTests(unittest.TestCase):
             )
             self.assertIn("provider-a__model-a", request.output_dir.name)
             self.assertEqual(config.load_system_prompt(), request.system_prompt)
-            self.assertIn(str(request.dataset.data_dir), request.task_prompt)
+            # The agent sees container paths only, never host paths.
+            self.assertIn("/workspace/data/tcm-predictive-maintenance", request.task_prompt)
+            self.assertNotIn(str(root), request.task_prompt)
+            self.assertEqual(f"/workspace/output/{result.dataset.spec.key}/runs/{request.output_dir.name}", request.agent_output_dir)
             self.assertIn("do not create or edit that file", request.task_prompt)
             self.assertEqual("fake-metadata", result.metadata.generator)
             self.assertTrue(result.metadata.path.is_file())
@@ -472,10 +476,14 @@ class PipelineArchitectureTests(unittest.TestCase):
                 str(request.dataset.data_dir.relative_to(root)), source_data["path"]
             )
             self.assertEqual(request.dataset.spec.url, source_data["record_url"])
+            listing = json.loads((request.output_dir / "source_files.json").read_text())
             self.assertEqual(
-                {"raw.csv": hashlib.sha256(raw.read_bytes()).hexdigest()},
-                source_data["files"],
+                {"raw.csv": {"sha256": hashlib.sha256(raw.read_bytes()).hexdigest(), "origin": None}},
+                listing,
             )
+            self.assertEqual(1, source_data["files"]["count"])
+            self.assertEqual("source_files.json", source_data["files"]["listing"])
+            self.assertNotIn("origins", source_data)
             # The fake retriever is not the hub: no manifest, so no file origin.
             self.assertIsNone(source_data["sources_manifest"])
             self.assertEqual(["raw.csv"], source_data["unrecorded"])
@@ -681,7 +689,7 @@ class PipelineArchitectureTests(unittest.TestCase):
 
             def call(self, tool, arguments):
                 self.calls.append((tool, dict(arguments)))
-                text = (Path(arguments["run_dir"]) / "train.csv").read_text()
+                text = (to_host(arguments["run_dir"], self.root) / "train.csv").read_text()
                 if tool == "validate_tabular" and "nan" in text:
                     return {"ok": False, "problems": ["train has NaN"]}
                 return {"ok": True, "problems": []}
@@ -706,6 +714,7 @@ class PipelineArchitectureTests(unittest.TestCase):
         harness = FixingHarness()
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir).resolve()
+            runner.root = root
             result = self._pipeline(root, harness, check_runner=runner).run_spec(TCM_SPEC)
 
             self.assertEqual(1, len(harness.feedback))
@@ -720,7 +729,9 @@ class PipelineArchitectureTests(unittest.TestCase):
                 ["check_split_manifests", "validate_tabular"] * 2,
                 [tool for tool, _ in runner.calls],
             )
-            self.assertTrue(all(args["run_dir"] == str(result.provenance_path.parent) for _, args in runner.calls))
+            container_run = to_sandbox(result.provenance_path.parent, root)
+            self.assertTrue(container_run.startswith("/workspace/output/"))
+            self.assertTrue(all(args["run_dir"] == container_run for _, args in runner.calls))
             self.assertTrue((result.provenance_path.parent / "validation.json").is_file())
 
     def test_missing_validation_plan_fails_after_feedback_rounds(self):

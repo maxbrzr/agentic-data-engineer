@@ -1,8 +1,8 @@
 """Tool registration for the MCP server.
 
 Tools receive paths that the agent knows from its own container. The data and
-output folders are mounted at the same absolute paths here, so a path can be
-used unchanged; every path is checked to stay inside the allowed root.
+output folders are mounted at the same ``/workspace`` paths here, so a path can
+be used unchanged; every path is checked to stay inside the allowed root.
 """
 
 import hashlib

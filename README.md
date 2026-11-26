@@ -81,7 +81,8 @@ dataset → dcat-ap-hub download → metadata preflight
 ```
 
 - **Sandbox:**
-  - the agent sees the dataset read-only and only the current run folder writable;
+  - the agent sees the dataset read-only and only the current run folder writable,
+    both under neutral `/workspace/...` paths (no host paths in prompts or logs);
   - it runs as a non-root user with no capabilities and no Docker socket;
   - network access is only for the model provider and the MCP server.
 - **Containers:**

@@ -17,23 +17,23 @@ services:
       MCP_ALLOWED_ORIGINS: "http://127.0.0.1:*,http://localhost:*"
       MCP_LOG_LEVEL: INFO
       # Tools only accept paths below these roots.
-      MCP_DATA_ROOT: "${ADE_ROOT}/data"
-      MCP_OUTPUT_ROOT: "${ADE_ROOT}/output"
+      MCP_DATA_ROOT: /workspace/data
+      MCP_OUTPUT_ROOT: /workspace/output
     ports:
       # Host access for testing only (e.g. MCP Inspector).
       - "127.0.0.1:8765:8000"
     networks:
       - ade-mcp
     volumes:
-      # Same absolute paths as on the host and in the agent containers, so a
-      # path from the agent can be passed to a tool unchanged. Read-only for now.
+      # Same /workspace paths as in the agent containers, so a path from the
+      # agent can be passed to a tool unchanged. Read-only.
       - type: bind
         source: "${ADE_ROOT:?Set ADE_ROOT to the absolute repository path}/data"
-        target: "${ADE_ROOT}/data"
+        target: /workspace/data
         read_only: true
       - type: bind
         source: "${ADE_ROOT}/output"
-        target: "${ADE_ROOT}/output"
+        target: /workspace/output
         read_only: true
     read_only: true
     tmpfs:

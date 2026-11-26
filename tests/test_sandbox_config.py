@@ -80,13 +80,16 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("OPENCODE_CONFIG: /etc/opencode/opencode.json", compose)
         self.assertNotIn("${ADE_ROOT}:rw,nosuid", compose)
         self.assertIn(
-            'source: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"',
+            'source: "${ADE_ROOT:?Set ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"',
             compose,
         )
         self.assertIn(
             'source: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"',
             compose,
         )
+        # Neutral container paths: no host path reaches the agent.
+        self.assertIn('target: "/workspace/data/${DATA_DIR_NAME}"', compose)
+        self.assertIn("working_dir: /workspace", compose)
         # One read-only data bind plus the service's read-only root filesystem.
         self.assertEqual(2, compose.count("read_only: true"))
         self.assertIn('"127.0.0.1:54321:54321"', compose)
@@ -238,7 +241,7 @@ class SandboxConfigurationTests(unittest.TestCase):
         self.assertIn("- ade-mcp", compose)
         self.assertIn("stdin=subprocess.DEVNULL", runner)
         self.assertIn(
-            'source: "${ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"',
+            'source: "${ADE_ROOT:?Set ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"',
             compose,
         )
         self.assertIn(

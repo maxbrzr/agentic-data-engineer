@@ -24,6 +24,7 @@ from .augmentation_output import (
 )
 from .config import PipelineConfig
 from .host_checks import run_host_checks
+from .sandbox_paths import to_sandbox
 from .contracts import (
     AGENT_LOG_NAME,
     AGENT_REPORT_NAME,
@@ -56,6 +57,8 @@ from dcat_ap_hub.metadata.transfer import read_sources_manifest
 SOURCE_DATA_DIR_NAME = "data"
 SCRATCH_DIR_NAME = "scratch"
 DATASET_METADATA_NAME = METADATA_FILENAME
+# Per-file hashes and download URLs of the raw data (referenced from provenance).
+SOURCE_LISTING_NAME = "source_files.json"
 # Directories the skills export model-input and annotation assets into.
 SPLIT_ASSET_DIRS = ("train", "test")
 # The augmentation library, vendored into augmented dataset packages.
@@ -127,15 +130,20 @@ class DataEngineeringPipeline:
         provenance_path = output_dir / "provenance.json"
         provenance_path.unlink(missing_ok=True)
         output_format = self.config.output_format
+        workspace = self.config.workspace_root
+        sandbox_data = to_sandbox(retrieved.data_dir, workspace)
+        sandbox_output = to_sandbox(output_dir, workspace)
         request = AgentRequest(
             dataset=retrieved,
             output_dir=output_dir,
             system_prompt=self.config.load_system_prompt(),
             data_augmentation=self.config.data_augmentation,
             output_format=output_format,
+            sandbox_data_dir=sandbox_data,
+            sandbox_output_dir=sandbox_output,
             task_prompt=self._build_task_prompt(
-                retrieved.data_dir,
-                output_dir,
+                sandbox_data,
+                sandbox_output,
                 guidance=self.config.load_example_guidance(spec.key),
                 output_format=output_format,
             ),
@@ -151,10 +159,13 @@ class DataEngineeringPipeline:
         metadata_result = self.metadata_generator.generate(retrieved, output_dir)
         # The raw files are recorded where they are, not copied: the package
         # only holds what the run adds; its record points at the raw data.
-        source_data = self.record_source_data(
-            retrieved.data_dir,
-            record_url=retrieved.spec.url,
-            workspace_root=self.config.workspace_root,
+        source_data = self.split_source_listing(
+            self.record_source_data(
+                retrieved.data_dir,
+                record_url=retrieved.spec.url,
+                workspace_root=self.config.workspace_root,
+            ),
+            output_dir,
         )
         source_data["dataset_package"] = package
         source_data["host_validation"] = {
@@ -221,7 +232,7 @@ class DataEngineeringPipeline:
                 request,
                 self.config.model,
                 agent_result,
-                self._feedback_prompt(problems, request.output_dir),
+                self._feedback_prompt(problems, request.agent_output_dir),
             )
         raise AssertionError("unreachable")
 
@@ -245,7 +256,10 @@ class DataEngineeringPipeline:
         )
         if self.check_runner is not None:
             check_problems, checks = run_host_checks(
-                self.check_runner, output_dir, augmentation=augmentation
+                self.check_runner,
+                output_dir,
+                augmentation=augmentation,
+                tool_run_dir=request.agent_output_dir,
             )
             problems += check_problems
             record["checks"] = checks
@@ -301,7 +315,7 @@ class DataEngineeringPipeline:
             "Follow the system instructions completely. "
             f"The read-only local dataset is in {data_dir}. "
             f"Write every generated artifact to {output_dir}. "
-            f"Analyze the dataset, create the reusable processor at {output_dir / PROCESSOR_FILENAME}, "
+            f"Analyze the dataset, create the reusable processor at {output_dir}/{PROCESSOR_FILENAME}, "
             "run every validation required by the system instructions and the loaded "
             f"skill, and export validated train/test splits as {train_name} and {test_name}. "
             "The pipeline generates and validates croissant.json after your run; "
@@ -415,6 +429,7 @@ class DataEngineeringPipeline:
             SCRATCH_DIR_NAME,
             "croissant.json",
             "provenance.json",
+            SOURCE_LISTING_NAME,
         }
         moved = sorted(
             path.name
@@ -478,6 +493,31 @@ class DataEngineeringPipeline:
             "unrecorded": sorted(name for name in files if name not in origins and name not in sidecars),
             "failed_sources": failed,
         }
+
+    @classmethod
+    def split_source_listing(cls, source_data: dict, output_dir: Path) -> dict:
+        """
+        Move the per-file hashes and URLs to ``source_files.json``.
+
+        Media datasets have thousands of files; provenance keeps counts, the
+        distinct download URLs and the hash of the listing instead.
+        """
+        files, origins = source_data["files"], source_data["origins"]
+        listing = {
+            name: {"sha256": digest, "origin": origins.get(name)}
+            for name, digest in files.items()
+        }
+        path = output_dir / SOURCE_LISTING_NAME
+        path.write_text(json.dumps(listing, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        summary = {key: value for key, value in source_data.items() if key not in ("files", "origins")}
+        summary["files"] = {
+            "count": len(files),
+            "with_origin": len(origins),
+            "listing": SOURCE_LISTING_NAME,
+            "listing_sha256": cls._sha256(path),
+        }
+        summary["origin_urls"] = sorted(set(origins.values()))
+        return summary
 
     @classmethod
     def build_dataset_package(

@@ -76,8 +76,9 @@ run `start` once before agent runs, and again after changing `mcp_server/`.
 
 ## Shared files and agent connection
 
-- `data/` and `output/` are bind-mounted **read-only** at the same absolute paths
-  as on the host, so the agent can pass its output directory unchanged.
+- `data/` and `output/` are bind-mounted **read-only** at `/workspace/data` and
+  `/workspace/output`, the same paths the agent containers use, so the agent can
+  pass its output directory unchanged. No host path reaches the containers.
 - The container runs with the host user ID (`ADE_UID`/`ADE_GID`, set by
   `scripts/mcp`), like the agent containers.
 - OpenCode: `compose.opencode.yml` joins the network `ade-mcp`, and

@@ -42,7 +42,8 @@ case "$run_dir" in
         exit 2
         ;;
 esac
-request_file="$run_dir/$(basename -- "$request_file")"
+RUN_NAME=$(basename -- "$run_dir")
+export RUN_NAME
 
 ADE_UID=$(id -u)
 ADE_GID=$(id -g)
@@ -52,7 +53,8 @@ export ADE_GID
 export EXAMPLE_KEY="$example_key"
 export DATA_DIR_NAME="$data_dir_name"
 export ADE_RUN_DIR="$run_dir"
-export PI_REQUEST_FILE="$request_file"
+# Container path of the request (the run folder is /workspace/output/<key>/runs/<run>).
+export PI_REQUEST_FILE="/workspace/output/$example_key/runs/$RUN_NAME/$(basename -- "$request_file")"
 
 # Shared network with the MCP server (see compose.mcp.yml).
 docker network inspect ade-mcp >/dev/null 2>&1 \

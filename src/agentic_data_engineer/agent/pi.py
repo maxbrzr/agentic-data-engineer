@@ -162,7 +162,7 @@ class PiHarness:
             prompt = (
                 first_prompt
                 if continuation == 0
-                else self._continuation_prompt(request.output_dir, missing)
+                else self._continuation_prompt(request.agent_output_dir, missing)
             )
             request_path = request.output_dir / f".pi-request-{uuid4().hex}.json"
             request_path.write_text(
@@ -173,7 +173,8 @@ class PiHarness:
                         "model_parameters": dict(model.parameters),
                         "system_prompt": request.system_prompt,
                         "task_prompt": prompt,
-                        "session_dir": str(session_dir),
+                        # Container path; the runner checks it is inside the run folder.
+                        "session_dir": f"{request.agent_output_dir}/.pi-sessions",
                         "continue_session": continuation > 0 or resume_from is not None,
                     }
                 ),
@@ -575,7 +576,7 @@ class PiHarness:
         return missing
 
     @staticmethod
-    def _continuation_prompt(output_dir: Path, missing: list[str]) -> str:
+    def _continuation_prompt(output_dir: str, missing: list[str]) -> str:
         """Prompt for a follow-up turn that names the missing artifacts."""
         return (
             "Continue the same task from the existing files. Pi stopped before "

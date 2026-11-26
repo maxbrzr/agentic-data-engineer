@@ -8,7 +8,7 @@ used, and writes ``agent.log`` / ``agent_transcript.md``.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import Thread
 from time import sleep
 from typing import Any
@@ -23,6 +23,7 @@ from .opencode_sandbox import (
     OpencodeSandboxManager,
     read_sandbox_attestation,
 )
+from ..sandbox_paths import is_sandbox_path
 from .provider_env import provider_environment_name
 
 ClientFactory = Callable[..., Any]
@@ -44,6 +45,11 @@ TRANSIENT_PROVIDER_MARKERS = (
     "status code: 503",
     "status code: 504",
 )
+
+
+def _agent_path(value: str) -> PurePosixPath | Path:
+    """A container path as is; a host path resolved (tests without a sandbox)."""
+    return PurePosixPath(value) if is_sandbox_path(value) else Path(value).resolve()
 
 
 class _SessionProviderError(RuntimeError):
@@ -161,7 +167,7 @@ class OpencodeHarness:
                 prompt = (
                     first_prompt
                     if continuation == 0
-                    else self._continuation_prompt(request.output_dir, missing)
+                    else self._continuation_prompt(request.agent_output_dir, missing)
                 )
 
                 for provider_attempt in range(
@@ -284,7 +290,10 @@ class OpencodeHarness:
         """Check the container's attestation: example, data and output mounts, read-only data, provider key."""
         expected_key = request.dataset.spec.key
         expected_output = request.output_dir.resolve()
-        expected_data = request.dataset.data_dir.resolve()
+        # The marker reports container paths (/workspace/...) when the request
+        # has them; compare like with like.
+        agent_output = _agent_path(request.agent_output_dir)
+        agent_data = _agent_path(request.agent_data_dir)
 
         try:
             marker = self._attestation_reader(
@@ -309,19 +318,19 @@ class OpencodeHarness:
                 f"container example is {actual_key!r}, requested {expected_key!r}"
             )
         if actual_output is None or not self._is_within(
-            expected_output,
+            agent_output,
             actual_output,
         ):
             problems.append(
-                f"requested output {str(expected_output)!r} is not within the "
+                f"requested output {str(agent_output)!r} is not within the "
                 f"container output mount {str(actual_output)!r}"
             )
         if actual_data_root is None or not self._is_within(
-            expected_data,
+            agent_data,
             actual_data_root,
         ):
             problems.append(
-                f"dataset path {str(expected_data)!r} is not within the "
+                f"dataset path {str(agent_data)!r} is not within the "
                 f"container data mount {str(actual_data_root)!r}"
             )
         if marker.get("data_read_only") is not True:
@@ -352,12 +361,12 @@ class OpencodeHarness:
             )
 
     @staticmethod
-    def _marker_path(marker: dict[str, Any], key: str) -> Path | None:
-        """Read a path from the attestation marker, or None if absent."""
+    def _marker_path(marker: dict[str, Any], key: str) -> PurePosixPath | Path | None:
+        """Read a path from the attestation marker (container paths stay as they are)."""
         value = marker.get(key)
         if not isinstance(value, str) or not value:
             return None
-        return Path(value).resolve()
+        return _agent_path(value)
 
     @staticmethod
     def _is_within(path: Path, parent: Path) -> bool:

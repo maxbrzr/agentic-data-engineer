@@ -82,6 +82,20 @@ class AgentRequest:
     task_prompt: str
     data_augmentation: bool = False
     output_format: str = "csv"
+    # Container paths (/workspace/...) the agent sees; None in tests that run
+    # without a sandbox, where the host paths are used.
+    sandbox_data_dir: str | None = None
+    sandbox_output_dir: str | None = None
+
+    @property
+    def agent_data_dir(self) -> str:
+        """Dataset folder as the agent sees it."""
+        return self.sandbox_data_dir or str(self.dataset.data_dir)
+
+    @property
+    def agent_output_dir(self) -> str:
+        """Run folder as the agent and the MCP tools see it."""
+        return self.sandbox_output_dir or str(self.output_dir)
 
     @property
     def required_outputs(self) -> tuple[str, ...]:
