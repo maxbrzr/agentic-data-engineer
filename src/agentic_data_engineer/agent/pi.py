@@ -1,3 +1,11 @@
+"""Pi harness: runs the Pi coding agent in a disposable Docker container per turn.
+
+Each turn is one ``scripts/pi run`` (``docker compose run --rm``). The session
+is stored in the run directory, so continuations and host feedback resume it
+with ``--continue``. JSON events are streamed to ``agent.log``; the final
+session is rendered to ``agent_transcript.md``.
+"""
+
 import json
 import os
 import queue
@@ -45,6 +53,7 @@ TRANSIENT_PROVIDER_MARKERS = (
 
 @dataclass(frozen=True, slots=True)
 class PiSettings:
+    """Timeouts, retry and continuation limits for the Pi harness."""
     project_root: Path
     timeout_seconds: float = 1200
     # Reasoning models can stay silent for minutes before replying; a stall
@@ -55,6 +64,7 @@ class PiSettings:
     retry_backoff_seconds: float = 2.0
 
     def __post_init__(self) -> None:
+        """Resolve the project root to an absolute path."""
         object.__setattr__(
             self,
             "project_root",
@@ -84,6 +94,7 @@ class PiHarness:
         command_runner: CommandRunner | None = None,
         sleeper: Sleeper = sleep,
     ) -> None:
+        """Create the harness; ``command_runner`` replaces the streaming runner in tests."""
         self.settings = settings
         self._command_runner = command_runner
         self._sleeper = sleeper
@@ -91,9 +102,11 @@ class PiHarness:
 
     @property
     def name(self) -> str:
+        """Harness name recorded in provenance."""
         return "pi"
 
     def run(self, request: AgentRequest, model: ModelConfig) -> AgentRunResult:
+        """Start a new Pi session with the task prompt and drive it until the outputs exist."""
         request.output_dir.mkdir(parents=True, exist_ok=True)
         launcher = self.settings.project_root / "scripts" / "pi"
         if not launcher.is_file():
@@ -113,6 +126,9 @@ class PiHarness:
         self._require_provider_environment(model.provider_id)
         return self._drive(launcher, request, model, message, resume_from=previous)
 
+    def close(self, request: AgentRequest) -> None:
+        """Nothing to release: every Pi turn runs in its own ``--rm`` container."""
+
     def _drive(
         self,
         launcher: Path,
@@ -122,6 +138,14 @@ class PiHarness:
         *,
         resume_from: AgentRunResult | None,
     ) -> AgentRunResult:
+        """
+        Run Pi turns until the required outputs exist or continuations run out.
+
+        The first turn sends ``first_prompt``; later turns send a continuation
+        prompt listing what is missing. With ``resume_from`` the existing session
+        is continued and the earlier log is kept. Writes ``agent.log`` and
+        ``agent_transcript.md`` and returns the run result.
+        """
         session_dir = request.output_dir / ".pi-sessions"
         log_path = request.output_dir / AGENT_LOG_NAME
         event_chunks: list[str] = []
@@ -223,6 +247,7 @@ class PiHarness:
         continuation: int,
         event_chunks: list[str],
     ) -> Any:
+        """Run one Pi container turn, retrying transient provider errors with backoff."""
         for provider_attempt in range(self.settings.max_provider_retries + 1):
             try:
                 command = [
@@ -312,6 +337,7 @@ class PiHarness:
         lines: queue.Queue[tuple[str, str | None]] = queue.Queue()
 
         def read_stream(name: str, stream) -> None:
+            """Forward lines from one container stream into the shared queue."""
             try:
                 for line in iter(stream.readline, ""):
                     lines.put((name, line))
@@ -405,6 +431,7 @@ class PiHarness:
 
     @staticmethod
     def _terminate_process_group(process: subprocess.Popen) -> None:
+        """Stop a running Pi process and its children (SIGTERM, then SIGKILL)."""
         if process.poll() is not None:
             return
         try:
@@ -417,6 +444,7 @@ class PiHarness:
                 pass
 
     def _show_progress(self, stream_name: str, line: str) -> None:
+        """Print a compact, human-readable line for one Pi event or container message."""
         if stream_name == "stderr":
             print(f"[pi-container] {line.rstrip()}", file=sys.stderr, flush=True)
             return
@@ -493,6 +521,7 @@ class PiHarness:
 
     @staticmethod
     def _display_value(value: Any, *, limit: int = 800) -> str:
+        """Shorten a tool argument or result for console display."""
         if value in (None, "", {}, []):
             return ""
         try:
@@ -506,10 +535,12 @@ class PiHarness:
 
     @staticmethod
     def _append_live_note(output_dir: Path, note: str) -> None:
+        """Append a ``[harness]`` note to the live ``agent.log``."""
         with (output_dir / AGENT_LOG_NAME).open("a", encoding="utf-8") as stream:
             stream.write(f"\n[harness] {note}\n")
 
     def _require_provider_environment(self, provider_id: str) -> None:
+        """Fail early when the provider's API key is missing from ``.env``."""
         require_provider_environment(self.settings.project_root, provider_id)
 
     def _mounted_data_dir_name(self, data_dir: Path) -> str:
@@ -528,6 +559,7 @@ class PiHarness:
 
     @staticmethod
     def _missing_outputs(request: AgentRequest) -> list[str]:
+        """List required artifacts (and augmentation audit problems) not yet on the host."""
         missing = [
             name
             for name in request.required_outputs
@@ -544,6 +576,7 @@ class PiHarness:
 
     @staticmethod
     def _continuation_prompt(output_dir: Path, missing: list[str]) -> str:
+        """Prompt for a follow-up turn that names the missing artifacts."""
         return (
             "Continue the same task from the existing files. Pi stopped before "
             f"the host could see these required artifacts in {output_dir}: "
@@ -555,11 +588,13 @@ class PiHarness:
 
     @staticmethod
     def _is_transient_provider_error(message: str) -> bool:
+        """Whether a provider error message looks temporary (rate limit, 5xx, ...)."""
         normalized = message.lower()
         return any(marker in normalized for marker in TRANSIENT_PROVIDER_MARKERS)
 
     @staticmethod
     def _parse_events(payload: str) -> tuple[str | None, str | None, str]:
+        """Extract session id, last assistant message id and final text from JSON events."""
         run_id = None
         message_id = None
         final_text = ""
@@ -595,6 +630,7 @@ class PiHarness:
 
     @staticmethod
     def _event_error(payload: str) -> str | None:
+        """Return the last error message reported in the JSON event stream, if any."""
         for line in reversed(payload.splitlines()):
             try:
                 event = json.loads(line)

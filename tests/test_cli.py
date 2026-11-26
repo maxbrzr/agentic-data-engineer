@@ -1,3 +1,4 @@
+from pathlib import Path
 import contextlib
 import io
 import unittest
@@ -37,6 +38,7 @@ class CliTests(unittest.TestCase):
         with (
             mock.patch.object(cli, "DataEngineeringPipeline", FakePipeline),
             mock.patch.object(cli.McpCheckRunner, "available", return_value=True),
+            mock.patch.object(cli, "stop_mcp_server"),
             mock.patch(
                 "agentic_data_engineer.agent.opencode_sandbox.OpencodeSandboxManager",
                 return_value=sandbox,
@@ -71,13 +73,22 @@ class CliTests(unittest.TestCase):
         # The OpenCode harness starts the sandbox per run directory, not the CLI.
         sandbox.ensure.assert_not_called()
 
-    def test_unreachable_mcp_server_is_a_clear_error(self):
-        stderr = io.StringIO()
-        with (
-            mock.patch.object(cli.McpCheckRunner, "available", return_value=False),
-            contextlib.redirect_stderr(stderr),
-            self.assertRaises(SystemExit),
-        ):
-            cli.main(["--example", "machine-failure"])
-        self.assertIn("./scripts/mcp start", stderr.getvalue())
+    def test_mcp_server_is_started_and_stopped_only_if_needed(self):
+        calls = []
+        runner = mock.MagicMock(url="http://x/mcp")
+        runner.available.side_effect = [False, True]
+        started = cli.ensure_mcp_server(Path("/ws"), runner, starter=lambda cmd, **kw: calls.append(cmd))
+        self.assertTrue(started)
+        self.assertEqual([["/ws/scripts/mcp", "start"]], calls)
+        runner.available.side_effect = [True]
+        self.assertFalse(cli.ensure_mcp_server(Path("/ws"), runner, starter=lambda cmd, **kw: calls.append(cmd)))
+        self.assertEqual(1, len(calls))
 
+    def test_positional_datasets_and_urls(self):
+        parser = cli.build_parser()
+        args = parser.parse_args(["machine-failure", "https://example.org/dataset/x"])
+        specs = cli._selected_specs(args, parser)
+        self.assertEqual("machine-failure", specs[0].key)
+        self.assertTrue(specs[1].key.startswith("url-"))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            cli._selected_specs(parser.parse_args(["no-such-example"]), parser)

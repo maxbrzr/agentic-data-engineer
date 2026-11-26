@@ -15,6 +15,7 @@ from pathlib import Path
 
 
 def _function(script: Path, name: str):
+    """Import a script by path and return its module-level function ``name`` (or None)."""
     spec = importlib.util.spec_from_file_location(script.stem, script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -23,6 +24,7 @@ def _function(script: Path, name: str):
 
 
 def main(data_dir: Path) -> int:
+    """Run ``process()`` and, if present, ``augment()`` on the dataset folder."""
     output_dir = data_dir / "processed"
     output_dir.mkdir(exist_ok=True)  # a mount point in the container
     process = _function(data_dir / "processor.py", "process")

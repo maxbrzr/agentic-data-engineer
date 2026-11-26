@@ -28,12 +28,14 @@ NUMERIC_CROISSANT_TYPES = {
 DATETIME_CROISSANT_TYPES = {"sc:DateTime", "sc:Date", "sc:Time"}
 
 def _load_croissant(json_path: str | Path) -> tuple[Path, dict]:
+    """Read a Croissant JSON file; returns (path, document)."""
     path = Path(json_path)
     with path.open("r", encoding="utf-8") as stream:
         return path, json.load(stream)
 
 
 def _as_list(value):
+    """Normalize a value that may be missing, scalar or a list to a list."""
     if value is None:
         return []
     if isinstance(value, list):
@@ -42,10 +44,12 @@ def _as_list(value):
 
 
 def _record_sets(metadata: dict) -> list[dict]:
+    """All record sets of a Croissant document."""
     return _as_list(metadata.get("recordSet"))
 
 
 def _record_set_by_name(metadata: dict, name: str) -> dict | None:
+    """The record set with the given name, or None."""
     for record_set in _record_sets(metadata):
         if record_set.get("name") == name:
             return record_set
@@ -53,6 +57,7 @@ def _record_set_by_name(metadata: dict, name: str) -> dict | None:
 
 
 def _record_set_names(metadata: dict) -> set[str]:
+    """Names of all record sets."""
     return {
         record_set.get("name")
         for record_set in _record_sets(metadata)
@@ -61,6 +66,7 @@ def _record_set_names(metadata: dict) -> set[str]:
 
 
 def _field_map(record_set: dict) -> dict[str, dict]:
+    """Fields of a record set by name."""
     return {
         field.get("name"): field
         for field in _as_list(record_set.get("field"))
@@ -69,10 +75,12 @@ def _field_map(record_set: dict) -> dict[str, dict]:
 
 
 def _distribution_entries(metadata: dict) -> list[dict]:
+    """All distribution entries (FileObject/FileSet)."""
     return _as_list(metadata.get("distribution"))
 
 
 def _distribution_file_names(metadata: dict) -> set[str]:
+    """File names referenced by the distribution."""
     names = set()
     for item in _distribution_entries(metadata):
         for key in ("name", "contentUrl", "@id"):
@@ -83,6 +91,7 @@ def _distribution_file_names(metadata: dict) -> set[str]:
 
 
 def _distribution_by_id(metadata: dict) -> dict[str, dict]:
+    """Distribution entries by ``@id``."""
     return {
         item["@id"]: item for item in _distribution_entries(metadata) if item.get("@id")
     }
@@ -101,6 +110,7 @@ def _split_manifest_path(root: Path, split_name: str) -> Path:
 
 
 def _manifest_columns(path: Path) -> list[str]:
+    """Column names of a CSV or Parquet manifest."""
     if path.suffix == ".parquet":
         if not path.exists():
             raise ValueError(f"Parquet file is missing: {path}.")
@@ -111,6 +121,7 @@ def _manifest_columns(path: Path) -> list[str]:
 
 
 def _csv_columns(csv_path: Path) -> list[str]:
+    """Header of a CSV file."""
     if not csv_path.exists():
         raise ValueError(f"CSV file is missing: {csv_path}.")
     with csv_path.open("r", encoding="utf-8-sig", newline="") as stream:
@@ -121,6 +132,7 @@ def _csv_columns(csv_path: Path) -> list[str]:
 
 
 def _local_distribution_path(json_path: Path, item: dict) -> Path:
+    """Resolve a distribution's ``contentUrl`` to a local file next to the metadata."""
     content_url = str(item.get("contentUrl", "")).strip()
     if not content_url:
         raise ValueError(

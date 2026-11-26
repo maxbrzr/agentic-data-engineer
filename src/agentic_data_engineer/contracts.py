@@ -1,3 +1,9 @@
+"""Harness- and backend-neutral data types and ports (Protocols) of the pipeline.
+
+The pipeline depends only on these: retrievers, agent harnesses, metadata
+generators, processor checkers and check runners are swappable adapters.
+"""
+
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -112,7 +118,9 @@ class DatasetRetriever(Protocol):
         destination_root: Path,
         *,
         force: bool = False,
-    ) -> RetrievedDataset: ...
+    ) -> RetrievedDataset:
+        """Download (or reuse) the dataset below ``destination_root`` and describe it."""
+        ...
 
 
 @runtime_checkable
@@ -120,9 +128,13 @@ class AgentHarness(Protocol):
     """Port implemented by OpenCode, Pi, or another agent harness."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Harness name recorded in provenance."""
+        ...
 
-    def run(self, request: AgentRequest, model: ModelConfig) -> AgentRunResult: ...
+    def run(self, request: AgentRequest, model: ModelConfig) -> AgentRunResult:
+        """Run the agent on the request until the required outputs exist."""
+        ...
 
     def resume(
         self,
@@ -134,13 +146,19 @@ class AgentHarness(Protocol):
         """Continue the same session with ``message`` (host feedback)."""
         ...
 
+    def close(self, request: AgentRequest) -> None:
+        """Release what the run needed (e.g. stop the agent container)."""
+        ...
+
 
 @runtime_checkable
 class CheckRunner(Protocol):
     """Port that runs one validation tool (the MCP tools the agent also uses)."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Identifies the runner in provenance (e.g. the MCP URL)."""
+        ...
 
     def call(self, tool: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         """Return the tool result (``ok``, ``problems``, ...); raise ``CheckError`` on tool errors."""
@@ -164,7 +182,9 @@ class DatasetMetadataGenerator(Protocol):
     """Port implemented by Croissant Baker or another metadata backend."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Generator name recorded in provenance."""
+        ...
 
     def preflight(self, dataset: RetrievedDataset) -> None:
         """Validate source-side prerequisites before the agent runs."""
@@ -174,7 +194,9 @@ class DatasetMetadataGenerator(Protocol):
         self,
         dataset: RetrievedDataset,
         output_dir: Path,
-    ) -> MetadataGenerationResult: ...
+    ) -> MetadataGenerationResult:
+        """Write the metadata file for the agent's outputs and return its path."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,7 +213,9 @@ class ProcessorChecker(Protocol):
     """Port that re-runs processor.py in a packaged dataset folder, isolated from the host."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Checker name recorded in provenance."""
+        ...
 
     def check(
         self,

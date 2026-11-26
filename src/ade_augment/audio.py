@@ -19,6 +19,7 @@ _DTYPES = {1: np.uint8, 2: np.dtype("<i2"), 4: np.dtype("<i4")}
 
 
 def _read_wav(path: Path):
+    """Read a PCM WAV file as float samples in [-1, 1) with shape (frames, channels)."""
     with wave.open(str(path), "rb") as stream:
         params = stream.getparams()
         frames = stream.readframes(params.nframes)
@@ -68,6 +69,7 @@ def noise(src, dst, rng, snr_db):
 
 @method("audio.gain", "file", parameters=("db",), required=("db",), suffixes=_WAV)
 def gain(src, dst, rng, db):
+    """Scale the amplitude by ``db``; raises instead of clipping."""
     value = draw(rng, db, "db")
     signal, params = _read_wav(src)
     scaled = signal * (10.0 ** (value / 20.0))
@@ -101,6 +103,7 @@ def time_shift(src, dst, rng, max_fraction):
 
 
 def _mask(src, dst, rng, max_width, axis, kind):
+    """Fill a random band of a 2-D spectrogram along ``axis`` with its mean."""
     matrix = np.load(src, allow_pickle=False)
     if matrix.ndim != 2:
         raise ValueError(f"{src.name}: expected a 2-D spectrogram, got {matrix.ndim}-D.")
@@ -122,6 +125,7 @@ def _mask(src, dst, rng, max_width, axis, kind):
 
 @method("audio.time_mask", "file", parameters=("max_width", "time_axis"), required=("max_width",), suffixes=_NPY)
 def time_mask(src, dst, rng, max_width, time_axis=1):
+    """SpecAugment time masking: replace up to ``max_width`` consecutive frames."""
     return _mask(src, dst, rng, max_width, int(time_axis), "time")
 
 
@@ -130,6 +134,7 @@ def time_mask(src, dst, rng, max_width, time_axis=1):
     required=("max_width",), suffixes=_NPY,
 )
 def frequency_mask(src, dst, rng, max_width, frequency_axis=0):
+    """SpecAugment frequency masking: replace up to ``max_width`` consecutive bands."""
     return _mask(src, dst, rng, max_width, int(frequency_axis), "frequency")
 
 
@@ -142,10 +147,12 @@ _HOP = 512
 
 
 def _window(n: int) -> np.ndarray:
+    """Periodic Hann window of length ``n``."""
     return 0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(n) / n)  # periodic Hann
 
 
 def _stft(x: np.ndarray, n_fft: int = _N_FFT, hop: int = _HOP) -> np.ndarray:
+    """Short-time Fourier transform with centered (reflect-padded) frames."""
     pad = n_fft // 2
     padded = np.pad(x, (pad, pad), mode="reflect" if len(x) > pad else "constant")
     count = 1 + max(0, (len(padded) - n_fft) // hop)
@@ -154,6 +161,7 @@ def _stft(x: np.ndarray, n_fft: int = _N_FFT, hop: int = _HOP) -> np.ndarray:
 
 
 def _istft(spec: np.ndarray, length: int, n_fft: int = _N_FFT, hop: int = _HOP) -> np.ndarray:
+    """Inverse STFT by overlap-add, trimmed or padded to ``length`` samples."""
     window = _window(n_fft)
     frames = np.fft.irfft(spec, n=n_fft, axis=1) * window
     total = n_fft + hop * (len(frames) - 1)
@@ -169,6 +177,7 @@ def _istft(spec: np.ndarray, length: int, n_fft: int = _N_FFT, hop: int = _HOP) 
 
 
 def _phase_vocoder(spec: np.ndarray, rate: float, hop: int = _HOP, n_fft: int = _N_FFT) -> np.ndarray:
+    """Time-scale an STFT by ``rate`` while keeping phase continuity."""
     steps = np.arange(0, spec.shape[0], rate)
     advance = 2.0 * np.pi * hop * np.arange(spec.shape[1]) / n_fft
     padded = np.concatenate([spec, np.zeros((2, spec.shape[1]), dtype=spec.dtype)])
@@ -204,6 +213,7 @@ def _resample(x: np.ndarray, length: int) -> np.ndarray:
 
 
 def _per_channel(signal: np.ndarray, function) -> np.ndarray:
+    """Apply a one-channel function to every channel of a signal."""
     return np.stack([function(signal[:, c]) for c in range(signal.shape[1])], axis=1)
 
 
@@ -300,6 +310,7 @@ def time_warp(src, dst, rng, max_shift, time_axis=1):
 
 
 def _mixup(ctx, sources, weight, per_source, class_column, suffix, read, write, combine):
+    """Shared same-class Mixup: pick a partner per source row and mix with weight λ."""
     column = class_column or ctx.table.target
     if column is None:
         raise ValueError("Mixup needs class_column= or an Augmenter target=.")
@@ -341,6 +352,7 @@ def _mixup(ctx, sources, weight, per_source, class_column, suffix, read, write, 
 def waveform_mixup(ctx, sources, weight, per_source=1, class_column=None):
     """lam * a + (1 - lam) * b for same-class WAV pairs; b is zero-padded or cut to a's length."""
     def combine(first, second, lam):
+        """Mix two waveforms; the partner is zero-padded or cut to the first one's length."""
         (x, params_a), (y, params_b) = first, second
         if (params_a.framerate, params_a.nchannels) != (params_b.framerate, params_b.nchannels):
             raise ValueError("Mixup partners differ in sample rate or channels.")
@@ -350,6 +362,7 @@ def waveform_mixup(ctx, sources, weight, per_source=1, class_column=None):
         return lam * x + (1.0 - lam) * aligned, params_a, {"alignment": "start; partner padded/cut"}
 
     def write(target, mixed, params, info):
+        """Write the mixed waveform and record clipped samples."""
         return {**info, "clipped_samples": _write_wav(target, mixed, params)}
 
     return _mixup(ctx, sources, weight, per_source, class_column, ".wav", _read_wav, write, combine)
@@ -362,14 +375,17 @@ def waveform_mixup(ctx, sources, weight, per_source=1, class_column=None):
 def spectrogram_mixup(ctx, sources, weight, per_source=1, class_column=None):
     """lam * A + (1 - lam) * B for same-class .npy matrices of identical shape."""
     def read(path):
+        """Load a spectrogram matrix."""
         return np.load(path, allow_pickle=False)
 
     def combine(a, b, lam):
+        """Mix two spectrograms of identical shape."""
         if a.shape != b.shape:
             raise ValueError(f"Spectrogram Mixup needs identical shapes, got {a.shape} and {b.shape}.")
         return (lam * a + (1.0 - lam) * b).astype(a.dtype), {"alignment": "identical shapes"}
 
     def write(target, mixed, info):
+        """Save the mixed spectrogram."""
         with open(target, "wb") as stream:
             np.save(stream, mixed, allow_pickle=False)
         return info

@@ -1,3 +1,5 @@
+"""Isolated re-run of ``processor.py`` (and ``augment.py``) in a one-shot Docker container."""
+
 import hashlib
 import os
 import shutil
@@ -35,12 +37,14 @@ class DockerProcessorChecker:
         timeout_seconds: float = 1800,
         command_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     ) -> None:
+        """Create the checker; ``command_runner`` replaces ``subprocess.run`` in tests."""
         self._project_root = Path(project_root).expanduser().resolve()
         self._timeout_seconds = timeout_seconds
         self._run = command_runner
 
     @property
     def name(self) -> str:
+        """Checker name recorded in provenance."""
         return "docker-processor-check"
 
     def check(
@@ -50,6 +54,7 @@ class DockerProcessorChecker:
         *,
         raw_dir: Path | None = None,
     ) -> ProcessorCheckResult:
+        """Re-run the dataset folder in the container and compare the expected files byte for byte."""
         package_dir = Path(package_dir).resolve()
         workdir = package_dir.parent / CHECK_DIR_NAME
         shutil.rmtree(workdir, ignore_errors=True)
@@ -133,6 +138,7 @@ def _link_tree(source: Path, target: Path, *, skip=frozenset(), overwrite: bool 
 
 
 def _runtime_summary(requirements: Path) -> str:
+    """Describe the processor runtime (image and pinned packages) for provenance."""
     try:
         lines = requirements.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -142,6 +148,7 @@ def _runtime_summary(requirements: Path) -> str:
 
 
 def _sha256(path: Path) -> str:
+    """SHA-256 of a file, read in chunks."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):

@@ -40,6 +40,7 @@ class McpCheckRunner:
     """Minimal client for the stateless Streamable HTTP MCP server (JSON-RPC ``tools/call``)."""
 
     def __init__(self, url: str = DEFAULT_MCP_URL, *, timeout_seconds: float = 900, opener=None) -> None:
+        """Point the client at the server's ``/mcp`` endpoint."""
         self.url = url
         self._timeout = timeout_seconds
         self._open = opener or urllib.request.urlopen
@@ -47,12 +48,15 @@ class McpCheckRunner:
 
     @property
     def name(self) -> str:
+        """Identifies the runner in provenance."""
         return f"mcp:{self.url}"
 
     def health_url(self) -> str:
+        """The server's ``/health`` endpoint next to ``/mcp``."""
         return self.url.rsplit("/", 1)[0] + "/health"
 
     def available(self) -> bool:
+        """Whether the server answers its health check."""
         try:
             with self._open(self.health_url(), timeout=3) as response:
                 return response.status == 200
@@ -60,6 +64,7 @@ class McpCheckRunner:
             return False
 
     def call(self, tool: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Call one MCP tool and return its structured result; raise ``CheckError`` on errors."""
         self._next_id += 1
         payload = {
             "jsonrpc": "2.0",
@@ -96,6 +101,7 @@ class McpCheckRunner:
 
 
 def _parse_rpc(body: str, content_type: str) -> dict:
+    """Decode a JSON-RPC response sent as plain JSON or as a server-sent event stream."""
     if "text/event-stream" in content_type:
         data = [line[5:].strip() for line in body.splitlines() if line.startswith("data:")]
         if not data:
@@ -130,6 +136,7 @@ def read_plan(output_dir: Path) -> tuple[dict | None, list[str]]:
 
 
 def required_tools(plan: Mapping[str, Any], *, augmentation: bool) -> list[str]:
+    """Validator tools a plan must declare for its modality (and augmentation)."""
     modality = plan.get("modality")
     tools = []
     if modality in MODALITY_TOOLS:

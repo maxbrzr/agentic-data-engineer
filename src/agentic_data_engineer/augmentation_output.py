@@ -1,3 +1,5 @@
+"""Host-side check of the augmentation audit (``augmentation.csv``) an augmented run must contain."""
+
 import csv
 from pathlib import Path
 

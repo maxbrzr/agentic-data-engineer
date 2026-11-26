@@ -22,6 +22,7 @@ MAX_ROTATION_DEGREES = 30.0
 
 
 def _load(path: Path) -> Image.Image:
+    """Open an image in a supported mode (L, RGB, RGBA) and return a copy."""
     with Image.open(path) as image:
         image.load()
         if image.mode not in _MODES:
@@ -30,6 +31,7 @@ def _load(path: Path) -> Image.Image:
 
 
 def _save(image: Image.Image, path: Path) -> None:
+    """Save in the source format with fixed encoder settings (reproducible bytes)."""
     fmt = _FORMATS[path.suffix.lower()]
     if fmt == "PNG":
         image.save(path, format="PNG", optimize=False, compress_level=6)
@@ -50,18 +52,21 @@ def _on_color(image: Image.Image, transform) -> Image.Image:
 
 @method("image.horizontal_flip", "file", suffixes=_SUFFIXES, geometric=True)
 def horizontal_flip(src, dst, rng):
+    """Mirror left/right."""
     _save(_load(src).transpose(Image.Transpose.FLIP_LEFT_RIGHT), dst)
     return {}
 
 
 @method("image.vertical_flip", "file", suffixes=_SUFFIXES, geometric=True)
 def vertical_flip(src, dst, rng):
+    """Mirror top/bottom."""
     _save(_load(src).transpose(Image.Transpose.FLIP_TOP_BOTTOM), dst)
     return {}
 
 
 @method("image.brightness", "file", parameters=("factor",), required=("factor",), suffixes=_SUFFIXES)
 def brightness(src, dst, rng, factor):
+    """Scale brightness by ``factor`` (1 = unchanged); alpha is kept."""
     value = draw(rng, factor, "factor")
     if value <= 0:
         raise ValueError("brightness factor must be positive.")
@@ -71,6 +76,7 @@ def brightness(src, dst, rng, factor):
 
 @method("image.contrast", "file", parameters=("factor",), required=("factor",), suffixes=_SUFFIXES)
 def contrast(src, dst, rng, factor):
+    """Scale contrast by ``factor`` (1 = unchanged); alpha is kept."""
     value = draw(rng, factor, "factor")
     if value <= 0:
         raise ValueError("contrast factor must be positive.")
@@ -83,6 +89,7 @@ def contrast(src, dst, rng, factor):
     suffixes=_SUFFIXES, geometric=True,
 )
 def rotation(src, dst, rng, max_degrees, fill=0):
+    """Rotate by a random angle in ±``max_degrees`` (≤ 30) on the same canvas, filled with ``fill``."""
     limit = float(max_degrees)
     if not 0 < limit <= MAX_ROTATION_DEGREES:
         raise ValueError(f"max_degrees must be in (0, {MAX_ROTATION_DEGREES}].")
@@ -116,6 +123,7 @@ def gaussian_noise(src, dst, rng, std):
 
 @method("image.gaussian_blur", "file", parameters=("radius",), required=("radius",), suffixes=_SUFFIXES)
 def gaussian_blur(src, dst, rng, radius):
+    """Gaussian blur with ``radius`` pixels (≤ 10); alpha is kept."""
     value = draw(rng, radius, "radius")
     if not 0 < value <= 10:
         raise ValueError("radius must be in (0, 10].")

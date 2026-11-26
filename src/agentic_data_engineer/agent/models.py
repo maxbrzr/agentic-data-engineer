@@ -14,12 +14,14 @@ from ..contracts import ModelConfig
 
 @dataclass(frozen=True, slots=True)
 class Model:
+    """One model offered by a provider."""
     id: str
     name: str
 
 
 @dataclass(frozen=True, slots=True)
 class Provider:
+    """A model provider loaded from ``providers/<id>.json``."""
     id: str
     name: str
     docs: str
@@ -34,10 +36,12 @@ class Provider:
 
     @property
     def model_ids(self) -> tuple[str, ...]:
+        """IDs of all models of this provider, in file order."""
         return tuple(model.id for model in self.models)
 
 
 def load_providers() -> dict[str, Provider]:
+    """Load and validate every provider file in ``providers/``."""
     providers = {}
     files = sorted(
         (

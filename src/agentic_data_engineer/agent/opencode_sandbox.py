@@ -1,3 +1,5 @@
+"""Start, check and stop the OpenCode sandbox container for one run directory."""
+
 import hashlib
 import json
 import re
@@ -74,6 +76,7 @@ def read_sandbox_attestation(
 
 
 def _is_within(path: Path, parent: Path) -> bool:
+    """Whether ``path`` is ``parent`` or inside it."""
     try:
         path.relative_to(parent)
     except ValueError:
@@ -92,6 +95,7 @@ class OpencodeSandboxManager:
     command_runner: CommandRunner = subprocess.run
 
     def __post_init__(self) -> None:
+        """Resolve the project root and derive the attestation URL from the server URL."""
         self.project_root = self.project_root.expanduser().resolve()
         self.base_url = self.base_url.rstrip("/")
         if self.base_url not in MANAGED_OPENCODE_URLS:
@@ -157,6 +161,14 @@ class OpencodeSandboxManager:
                 f"the host visibility check for {example_key!r}."
             )
 
+    def stop(self, example_key: str) -> None:
+        """Stop and remove the OpenCode container (``scripts/opencode stop``)."""
+        launcher = self.project_root / "scripts" / "opencode"
+        try:
+            self.command_runner([str(launcher), "stop", example_key], cwd=self.project_root, check=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"Could not stop the OpenCode sandbox: {exc}")
+
     def data_dir_name(self, data_dir: Path) -> str:
         """
         Name of the folder under data/ to mount: the one containing ``data_dir``.
@@ -178,6 +190,7 @@ class OpencodeSandboxManager:
         data_dir_name: str | None = None,
         required_provider: str | None = None,
     ) -> bool:
+        """Whether the running container already mounts this run directory and data folder."""
         expected_data = (
             self.project_root / "data" / (data_dir_name or example_key)
         ).resolve()
@@ -213,16 +226,19 @@ class OpencodeSandboxManager:
         )
 
     def _expected_config_sha256(self) -> str | None:
+        """Hash of ``docker/opencode/opencode.json``, so config changes restart the container."""
         config_path = self.project_root / "docker" / "opencode" / "opencode.json"
         if not config_path.is_file():
             return None
         return hashlib.sha256(config_path.read_bytes()).hexdigest()
 
     def _require_provider_environment(self, provider: str | None) -> None:
+        """Fail early when the provider's API key is missing from ``.env``."""
         require_provider_environment(self.project_root, provider)
 
     @staticmethod
     def _path(value: Any) -> Path | None:
+        """Resolve a marker value to a path, or None."""
         if not isinstance(value, str) or not value:
             return None
         return Path(value).resolve()

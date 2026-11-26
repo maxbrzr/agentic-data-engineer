@@ -1,3 +1,5 @@
+"""Live event log and Markdown transcript for OpenCode sessions."""
+
 import json
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +11,7 @@ from ..contracts import AGENT_LOG_NAME, AGENT_TRANSCRIPT_NAME
 
 
 def _to_jsonable(value: Any) -> Any:
+    """Convert SDK objects into JSON-serializable values."""
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, dict):
@@ -25,6 +28,7 @@ def _to_jsonable(value: Any) -> Any:
 
 
 def _write_json(path: Path, value: Any) -> None:
+    """Write a value as indented JSON."""
     path.write_text(
         json.dumps(_to_jsonable(value), ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -32,6 +36,7 @@ def _write_json(path: Path, value: Any) -> None:
 
 
 def _short_path(value: Any, max_len: int = 96) -> str:
+    """Shorten a path for display (relative to the project when possible)."""
     text = str(value or "")
     marker = "/agentic-data-engineer/"
     if marker in text:
@@ -42,6 +47,7 @@ def _short_path(value: Any, max_len: int = 96) -> str:
 
 
 def _tool_label(part: Any) -> str:
+    """Human-readable label for a tool call part (title or main argument)."""
     state = part.state
     title = getattr(state, "title", None)
     if title and title != part.tool:
@@ -57,11 +63,13 @@ def _tool_label(part: Any) -> str:
 
 
 def _write_log_line(log_file: TextIO, line: str = "") -> None:
+    """Write and flush one line to the run log."""
     log_file.write(line + "\n")
     log_file.flush()
 
 
 def _print_part_text(part: Any, seen_text: dict[str, str], log_file: TextIO | None = None) -> None:
+    """Print only the new text of a streamed message part and log it."""
     old = seen_text.get(part.id, "")
     new = part.text or ""
     delta = new[len(old):] if new.startswith(old) else new
@@ -84,10 +92,12 @@ def _print_part_text(part: Any, seen_text: dict[str, str], log_file: TextIO | No
 
 
 def _part_text(part: Any) -> str:
+    """Text of a message part, stripped."""
     return str(getattr(part, "text", "") or "").strip()
 
 
 def _tool_record(part: Any) -> dict[str, Any]:
+    """Summary dict of one tool call: tool, status, input, output."""
     state = part.state
     record = {
         "tool": part.tool,
@@ -103,6 +113,7 @@ def _tool_record(part: Any) -> dict[str, Any]:
 
 
 def _append_fenced(lines: list[str], text: str, language: str = "text", max_chars: int = 4000) -> None:
+    """Append text as a fenced Markdown block, truncated to ``max_chars``."""
     if not text:
         return
     if len(text) > max_chars:
@@ -111,6 +122,7 @@ def _append_fenced(lines: list[str], text: str, language: str = "text", max_char
 
 
 def _build_session_report(messages: Any, session_id: str) -> tuple[str, list[dict[str, Any]]]:
+    """Render all session messages as Markdown; returns (report, tool records)."""
     lines = [
         "# OpenCode Session Transcript",
         "",

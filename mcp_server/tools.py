@@ -61,6 +61,7 @@ def _find_split_files(run_dir: Path) -> tuple[str, Path, Path]:
 
 
 def _read_split(path: Path) -> pd.DataFrame:
+    """Read a manifest; in CSV only truly empty fields count as missing."""
     if path.suffix == ".csv":
         # Only truly empty fields are missing; strings such as "NA" stay values.
         return pd.read_csv(path, keep_default_na=False, na_values=[""])
@@ -84,6 +85,7 @@ AUGMENTATION_MODALITIES = ("image", "audio", "tabular")
 
 
 def _read_audit(root: Path) -> pd.DataFrame:
+    """Read ``augmentation.csv`` as text; raise when missing or empty."""
     path = root / AUGMENTATION_AUDIT
     if not path.is_file():
         raise ValueError(f"{AUGMENTATION_AUDIT} is missing.")
@@ -101,12 +103,14 @@ AUDIT_COLUMNS = [
 
 
 def _require_audit_columns(audit: pd.DataFrame, columns: list[str]) -> None:
+    """Raise unless the audit has all ``columns``."""
     missing = [column for column in columns if column not in audit.columns]
     if missing:
         raise ValueError(f"{AUGMENTATION_AUDIT} is missing columns: {missing}.")
 
 
 def _file_sha256(root: Path, relative_path: str) -> str:
+    """SHA-256 of a file inside the run directory (paths outside are rejected)."""
     path = (root / relative_path).resolve()
     if root not in path.parents or not path.is_file():
         raise ValueError(f"Referenced file is not a file inside the run directory: {relative_path!r}.")
@@ -120,6 +124,7 @@ def _row_sha256(values) -> str:
 
 
 def _augmented_train_path(root: Path, fmt: str) -> Path:
+    """Path of ``train_augmented.<fmt>``; raise when it is missing."""
     path = root / f"train_augmented.{fmt}"
     if not path.is_file():
         raise ValueError(f"{path.name} is missing; run augment(output_dir) first.")
@@ -283,6 +288,7 @@ def register_tools(mcp: MCPServer) -> None:
         checked, not_checked, problems = [], [], []
 
         def run(name, check):
+            """Run one named check and record its problem instead of stopping."""
             checked.append(name)
             try:
                 check()
@@ -302,6 +308,7 @@ def register_tools(mcp: MCPServer) -> None:
             return {"ok": False, "checked": checked, "not_checked": not_checked, "problems": problems}
 
         def preserves_originals():
+            """Original rows come first and unchanged (CSV: byte-identical prefix)."""
             if list(train.columns) != list(augmented.columns):
                 raise ValueError("train_augmented has different columns than train.")
             if len(augmented) <= originals:
@@ -317,6 +324,7 @@ def register_tools(mcp: MCPServer) -> None:
                 )
 
         def audit_coverage():
+            """Exactly one audit row per added row."""
             expected = set(range(originals, len(augmented)))
             if set(parents) != expected:
                 missing = sorted(expected - set(parents))[:10]
@@ -327,6 +335,7 @@ def register_tools(mcp: MCPServer) -> None:
         file_parents: dict[str, list[str]] = {}
 
         def lineage():
+            """Parents are original rows and every recorded hash matches the files/rows."""
             records = audit.to_dict("records")
             if modality == "tabular":
                 if fmt != "csv":

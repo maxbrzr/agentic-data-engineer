@@ -1,7 +1,7 @@
 [project]
 name = "agentic-data-engineer"
 version = "0.1.0"
-description = "Harness- and model-agnostic pipeline for making DCAT-AP tabular datasets ML-ready"
+description = "Harness- and model-agnostic pipeline for making DCAT-AP datasets ML-ready"
 readme = "README.md"
 authors = [
     { name = "maxbrzr", email = "maximilian.burzer@kit.edu" }
@@ -21,6 +21,7 @@ dependencies = [
 ]
 
 [project.scripts]
+ade = "agentic_data_engineer.cli:main"
 agentic-data-engineer = "agentic_data_engineer.cli:main"
 
 [tool.hatch.build.targets.wheel]

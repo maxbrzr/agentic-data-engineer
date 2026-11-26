@@ -1,3 +1,10 @@
+"""Generate ``croissant.json`` for the train/test exports with Croissant Baker.
+
+Dataset-level fields (title, license, creators, ...) come from the DCAT-AP
+record; record sets come from the manifests. The result is validated with
+mlcroissant before it is accepted.
+"""
+
 import json
 import re
 from collections.abc import Callable
@@ -35,12 +42,14 @@ _REQUIRED_SOURCE_FIELDS = (
 
 
 def _values(value: Any) -> list[Any]:
+    """Normalize a JSON-LD value to a list."""
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
 
 
 def _literal(value: Any) -> str | None:
+    """Pick a plain text value from a JSON-LD literal, preferring English."""
     candidates = _values(value)
     localized = [
         candidate
@@ -58,6 +67,7 @@ def _literal(value: Any) -> str | None:
 
 
 def _node_has_type(node: dict[str, Any], expected: str) -> bool:
+    """Whether a JSON-LD node has the given ``@type``."""
     node_types = {
         str(node_type)
         for node_type in _values(node.get("@type"))
@@ -73,6 +83,7 @@ def _creator_name(
     creator: Any,
     nodes_by_id: dict[str, dict[str, Any]],
 ) -> str | None:
+    """Name of a creator given inline or by reference to another node."""
     if isinstance(creator, str):
         return creator
     if not isinstance(creator, dict):
@@ -99,6 +110,7 @@ def _creator_name(
 
 
 def _load_dcat_metadata(dataset: RetrievedDataset) -> dict[str, Any]:
+    """Read the DCAT-AP record next to the raw data and map it to Croissant fields."""
     metadata_paths = sorted(dataset.data_dir.rglob(METADATA_FILENAME))
     if not metadata_paths:
         raise ValueError(
@@ -176,6 +188,7 @@ def _load_dcat_metadata(dataset: RetrievedDataset) -> dict[str, Any]:
 
 
 def _require_source_metadata(metadata: dict[str, Any]) -> None:
+    """Raise when the record lacks a field Croissant generation needs (e.g. license)."""
     missing = [
         field for field in _REQUIRED_SOURCE_FIELDS if not metadata.get(field)
     ]
@@ -193,6 +206,7 @@ _MLCROISSANT_PARQUET_TYPE = "application/x-parquet"
 
 
 def _normalize_parquet_encoding(path: Path) -> None:
+    """Use the Parquet MIME type mlcroissant expects in the generated file."""
     document = json.loads(path.read_text(encoding="utf-8"))
     changed = False
     for item in document.get("distribution", []):
@@ -214,6 +228,7 @@ class CroissantBakerMetadataGenerator:
         validator: CroissantValidator = test_croissant_all,
         output_format: str = "csv",
     ) -> None:
+        """Configure the generator; the baker and validator are injectable for tests."""
         self.artifact_version = artifact_version
         self.split_files = split_file_names(output_format)
         self._generator_factory = generator_factory
@@ -221,6 +236,7 @@ class CroissantBakerMetadataGenerator:
 
     @property
     def name(self) -> str:
+        """Generator name recorded in provenance."""
         return "croissant-baker"
 
     def preflight(self, dataset: RetrievedDataset) -> None:
@@ -232,6 +248,7 @@ class CroissantBakerMetadataGenerator:
         dataset: RetrievedDataset,
         output_dir: Path,
     ) -> MetadataGenerationResult:
+        """Generate and validate ``croissant.json`` for the run's manifests."""
         output_dir = Path(output_dir).expanduser().resolve()
         required_files = [output_dir / name for name in self.split_files]
         missing = [path.name for path in required_files if not path.is_file()]

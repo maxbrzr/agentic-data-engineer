@@ -1,3 +1,11 @@
+"""Tiny HTTP server in the OpenCode container that proves its mounts to the host.
+
+``/health`` answers the Compose healthcheck. The marker endpoint writes a
+fresh probe file into the output mount and returns the startup marker (mounts,
+read-only data, configured providers), so the host can verify that it sees the
+same directory the agent writes to.
+"""
+
 import json
 import os
 import secrets
@@ -17,7 +25,9 @@ PROBE_PREFIX = ".opencode-sandbox-live-probe-"
 
 
 class AttestationHandler(BaseHTTPRequestHandler):
+    """Serves ``/health`` and the sandbox attestation marker."""
     def do_GET(self) -> None:
+        """Answer the health check or write a live probe and return the marker."""
         route = self.path.split("?", 1)[0]
         if route == "/health":
             payload = b'{"healthy":true}'
@@ -53,6 +63,7 @@ class AttestationHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def log_message(self, format: str, *args: object) -> None:
+        """Silence the default request logging."""
         return
 
 

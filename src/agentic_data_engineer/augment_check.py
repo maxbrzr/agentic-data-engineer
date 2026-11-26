@@ -31,7 +31,9 @@ def check_augment_script(path: Path) -> list[str]:
 
 
 class _Checker:
+    """AST visitor that records every construct ``augment.py`` is not allowed to use."""
     def __init__(self) -> None:
+        """Start with no problems and no known names."""
         self.problems: list[str] = []
         self.augmenter_names: set[str] = set()  # names bound to Augmenter (class)
         self.module_names: set[str] = set()  # names bound to image/audio/tabular
@@ -39,9 +41,11 @@ class _Checker:
         self.found_augment = False
 
     def fail(self, node: ast.AST, message: str) -> None:
+        """Record a problem with its line number."""
         self.problems.append(f"line {getattr(node, 'lineno', '?')}: {message}")
 
     def module(self, tree: ast.Module) -> None:
+        """Check the module level: docstring, allowed imports, constants and ``augment``."""
         for index, node in enumerate(tree.body):
             if index == 0 and _is_docstring(node):
                 continue
@@ -67,6 +71,7 @@ class _Checker:
             self.problems.append("augment.py must define augment(split_dir)")
 
     def import_from(self, node: ast.ImportFrom) -> None:
+        """Allow ``from pathlib import Path`` and imports from ``ade_augment`` only."""
         if node.module == "pathlib" and [a.name for a in node.names] == ["Path"]:
             return
         if node.module == LIBRARY and node.level == 0:
@@ -82,6 +87,7 @@ class _Checker:
         self.fail(node, f"import from {node.module!r} is not allowed")
 
     def function(self, node: ast.FunctionDef) -> None:
+        """Check ``augment(split_dir)``: one Augmenter, ``apply`` calls and a final ``write``."""
         self.found_augment = True
         args = node.args
         if (
@@ -131,6 +137,7 @@ class _Checker:
             self.fail(node, "augment must create an Augmenter and end with aug.write()")
 
     def apply(self, call: ast.Call) -> None:
+        """Check one ``aug.apply(<module>.<method>, ...)`` call."""
         if len(call.args) != 1:
             self.fail(call, "aug.apply takes exactly one positional argument, the method")
             return
@@ -145,6 +152,7 @@ class _Checker:
         self.arguments(call, skip_first=True)
 
     def arguments(self, call: ast.Call, *, skip_first: bool) -> None:
+        """Require literal or constant arguments for a call."""
         for argument in call.args[1 if skip_first else 0:]:
             if not self.literal(argument):
                 self.fail(argument, "arguments must be literals or module constants")
@@ -153,6 +161,7 @@ class _Checker:
                 self.fail(keyword.value, "keyword arguments must be literals or module constants")
 
     def literal(self, node: ast.AST) -> bool:
+        """Whether an expression is a literal (or UPPER_CASE constant) built from literals."""
         if isinstance(node, ast.Constant):
             return True
         if isinstance(node, ast.Name):
@@ -169,4 +178,5 @@ class _Checker:
 
 
 def _is_docstring(node: ast.AST) -> bool:
+    """Whether a statement is a plain string expression (a docstring)."""
     return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)

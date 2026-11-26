@@ -88,6 +88,7 @@ class Method:
     files: bool = False  # a set method that writes new assets
 
     def __call__(self, *args, **kwargs):  # pragma: no cover - guard
+        """Methods are applied through ``aug.apply``; calling them directly is an error."""
         raise TypeError(f"Use aug.apply({self.name}, ...) instead of calling it.")
 
 
@@ -101,7 +102,9 @@ def method(
     geometric: bool = False,
     files: bool = False,
 ) -> Callable[[Callable[..., Any]], Method]:
+    """Decorator that turns a function into a :class:`Method` with its allowed parameters."""
     def wrap(func: Callable[..., Any]) -> Method:
+        """Wrap the decorated function in a :class:`Method`."""
         return Method(
             name=name,
             kind=kind,
@@ -137,6 +140,7 @@ def draw(rng: np.random.Generator, value: Any, name: str) -> float:
 
 
 def sha256_file(path: Path) -> str:
+    """SHA-256 of a file, read in chunks."""
     digest = hashlib.sha256()
     with Path(path).open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -145,11 +149,13 @@ def sha256_file(path: Path) -> str:
 
 
 def sha256_row(values: Sequence[Any]) -> str:
+    """SHA-256 of a manifest row (values serialized as a JSON list of strings)."""
     text = json.dumps([_plain(value) for value in values], ensure_ascii=False, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _plain(value: Any) -> Any:
+    """Convert numpy values to plain Python and round floats to stable precision."""
     if isinstance(value, np.generic):
         value = value.item()
     if isinstance(value, float):
@@ -162,6 +168,7 @@ def _plain(value: Any) -> Any:
 
 
 def _json(value: Any) -> str:
+    """Compact, key-sorted JSON used in ``augmentation.csv`` cells."""
     return json.dumps(_plain(value), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -169,6 +176,7 @@ class Table:
     """The training manifest as rows; originals are never rewritten."""
 
     def __init__(self, split_dir: Path) -> None:
+        """Load ``train.<fmt>`` from the split directory (CSV kept as raw text)."""
         present = [fmt for fmt in SPLIT_FORMATS if (split_dir / f"train.{fmt}").is_file()]
         if len(present) != 1:
             raise ValueError(
@@ -191,11 +199,13 @@ class Table:
         self.target: str | None = None
 
     def _is_integer(self, column: str) -> bool:
+        """Whether every value of a column is an integer (so generated values are rounded)."""
         if self.format == "csv":
             return all(_INTEGER_TEXT.match(str(row[column])) for row in self.rows)
         return pd.api.types.is_integer_dtype(self.frame[column])
 
     def number(self, row: Mapping[str, Any], column: str) -> float:
+        """Read a cell as a finite float; raise for non-numeric values."""
         if column not in self.columns:
             raise ValueError(f"Unknown column {column!r}.")
         try:
@@ -215,9 +225,11 @@ class Table:
         row[column] = (repr(number) if self.format == "csv" else number)
 
     def values(self, row: Mapping[str, Any]) -> list[Any]:
+        """The row's values in column order."""
         return [row[column] for column in self.columns]
 
     def write(self, path: Path, new_rows: Sequence[Mapping[str, Any]]) -> None:
+        """Write ``train_augmented.<fmt>``: the original rows unchanged, then ``new_rows``."""
         if self.format == "csv":
             terminator = "\r\n" if b"\r\n" in self.raw else "\n"
             buffer = io.StringIO()
@@ -234,6 +246,7 @@ class Table:
 
 
 def _matches(row: Mapping[str, Any], where: Mapping[str, Any] | None) -> bool:
+    """Whether a row matches a ``where`` filter (value or list of values per column)."""
     if not where:
         return True
     for column, wanted in where.items():
@@ -247,6 +260,7 @@ class SetContext:
     """What a set method (several parents per variant) may use."""
 
     def __init__(self, augmenter: "Augmenter", call_index: int, name: str) -> None:
+        """Bind the context to one ``apply`` call of an Augmenter."""
         self._augmenter = augmenter
         self._call = call_index
         self._name = name
@@ -254,6 +268,7 @@ class SetContext:
         self.file_column = augmenter.file_column
 
     def seed_for(self, *parts: object) -> int:
+        """Seed for one variant, derived from the run seed, the call and ``parts``."""
         return derive_seed(self._augmenter.seed, self._call, self._name, *parts)
 
     def asset(self, row_index: int) -> Path:
@@ -267,6 +282,7 @@ class SetContext:
 
 @dataclass(frozen=True)
 class _Call:
+    """One recorded ``aug.apply(...)`` call."""
     method: Method
     copies: int
     where: Mapping[str, Any] | None
@@ -284,6 +300,7 @@ class Augmenter:
         target: str | None = None,
         file_column: str | None = None,
     ) -> None:
+        """Open the split directory's training manifest and find the file column."""
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise ValueError("seed must be an int.")
         self.split_dir = Path(split_dir).resolve()
@@ -313,6 +330,7 @@ class Augmenter:
         where: Mapping[str, Any] | None = None,
         **params: Any,
     ) -> None:
+        """Record one augmentation call after validating method, parameters and filter."""
         if not isinstance(method, Method):
             raise TypeError("apply() takes a method from ade_augment.image/audio/tabular.")
         if isinstance(copies, bool) or not isinstance(copies, int) or copies < 1:
@@ -348,6 +366,7 @@ class Augmenter:
     # -- writing ---------------------------------------------------------------------
 
     def write(self) -> None:
+        """Generate every variant and write ``train_augmented.<fmt>``, ``augmentation.csv`` and the assets."""
         if not self._calls:
             raise ValueError("No augmentation was applied; call aug.apply(...) first.")
         rows = self.table.rows
@@ -412,6 +431,7 @@ class Augmenter:
         (self.split_dir / AUDIT_NAME).write_text(buffer.getvalue(), encoding="utf-8")
 
     def _row_audit(self, index, parents, name, call, variant, seed, realized, row) -> list[Any]:
+        """Audit row for a variant that is a table row (no asset file)."""
         parent_hashes = [sha256_row(self.table.values(self.table.rows[p])) for p in parents]
         return [
             index, _json(list(parents)), name, call, variant, seed, _json(realized or {}),
@@ -419,6 +439,7 @@ class Augmenter:
         ]
 
     def _asset(self, row_index: int, name: str, suffixes: frozenset[str] | None = None) -> Path:
+        """Absolute path of an original row's asset, checking its suffix."""
         original = str(self.table.rows[row_index][self.file_column])
         relative = self._safe_relative(original)
         if suffixes is not None and relative.suffix.lower() not in suffixes:
@@ -429,6 +450,7 @@ class Augmenter:
         return path
 
     def _new_asset(self, row_index: int, call: int, name: str, variant: object) -> tuple[str, Path]:
+        """Collision-free manifest path and absolute path for a new variant asset."""
         relative = self._safe_relative(str(self.table.rows[row_index][self.file_column]))
         parts = relative.parts[1:] if relative.parts[0] == "train" else relative.parts
         short = name.rsplit(".", 1)[-1]
@@ -442,6 +464,7 @@ class Augmenter:
         return str(new_relative), target
 
     def _set_file_audit(self, index, parents, name, call, variant, seed, realized, row) -> list[Any]:
+        """Audit row for a file variant produced by a set method (e.g. Mixup)."""
         column = self.file_column
         new_name = str(row[column])
         parent_names = [str(self.table.rows[p][column]) for p in parents]
@@ -453,6 +476,7 @@ class Augmenter:
         ]
 
     def _file_variant(self, call, method_, source, variant, seed, rng, row, params) -> list[Any]:
+        """Produce one file variant with a per-row method and return its audit fields."""
         column = self.file_column
         original = str(row[column])
         source_path = self._asset(source, method_.name, method_.suffixes)
@@ -466,6 +490,7 @@ class Augmenter:
         ]
 
     def _safe_relative(self, value: str) -> PurePosixPath:
+        """Validate a manifest path (scalar, relative, no ``..``)."""
         if value.startswith("[") or not value:
             raise ValueError(f"Only scalar file paths are supported, got {value!r}.")
         relative = PurePosixPath(value)

@@ -14,6 +14,7 @@ ADE_TOOLS = "mcp__ade_tools__*"
 
 
 def main() -> int:
+    """Read the mounted request file, run Pi once in JSON mode and return its exit code."""
     request_path = Path(os.environ["PI_REQUEST_FILE"]).resolve()
     output_root = Path(os.environ["ADE_OUTPUT_DIR"]).resolve()
     try:

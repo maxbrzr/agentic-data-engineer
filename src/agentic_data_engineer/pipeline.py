@@ -1,3 +1,9 @@
+"""The harness- and model-neutral pipeline: retrieve → agent → host checks → package → metadata.
+
+See :class:`DataEngineeringPipeline`. Everything outside the agent runs on
+the host; generated code only ever runs in Docker containers.
+"""
+
 import ast
 import hashlib
 import json
@@ -6,6 +12,7 @@ import shutil
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import ade_augment
@@ -69,6 +76,7 @@ class DataEngineeringPipeline:
         config: PipelineConfig,
         check_runner: CheckRunner | None = None,
     ) -> None:
+        """Wire the pipeline's ports; ``check_runner=None`` skips replaying the agent's validator calls."""
         self.retriever = retriever
         self.harness = harness
         self.metadata_generator = metadata_generator
@@ -79,6 +87,7 @@ class DataEngineeringPipeline:
         self.check_runner = check_runner
 
     def run(self, example_key: str, *, force_download: bool | None = None) -> PipelineRunResult:
+        """Run the pipeline for a configured example key."""
         return self.run_spec(
             get_example(example_key),
             force_download=force_download,
@@ -131,24 +140,13 @@ class DataEngineeringPipeline:
                 output_format=output_format,
             ),
         )
-        agent_result = self.harness.run(request, self.config.model)
-        # The host re-runs every check after the agent reports completion and
-        # hands failures back to the same session, up to feedback_rounds times.
-        rounds: list[dict] = []
-        rounds_allowed = self.config.feedback_rounds
-        for round_index in range(rounds_allowed + 1):
-            problems, record, package = self._host_checks(request, agent_result)
-            rounds.append({"round": round_index, "run_id": agent_result.run_id, **record, "problems": problems})
-            if not problems:
-                break
-            if round_index == rounds_allowed:
-                raise ValueError(
-                    f"Agent run {agent_result.run_id!r} still fails host checks after "
-                    f"{rounds_allowed} feedback round(s): " + " | ".join(problems)
-                )
-            agent_result = self.harness.resume(
-                request, self.config.model, agent_result, self._feedback_prompt(problems, output_dir)
-            )
+        try:
+            agent_result, package, rounds = self._run_agent_with_feedback(request)
+        finally:
+            # Agent containers live only as long as the run (OpenCode server).
+            close = getattr(self.harness, "close", None)
+            if close is not None:
+                close(request)
         scratch = self.move_scratch_files(output_dir, output_format=output_format)
         metadata_result = self.metadata_generator.generate(retrieved, output_dir)
         # The raw files are recorded where they are, not copied: the package
@@ -185,6 +183,7 @@ class DataEngineeringPipeline:
         *,
         force_download: bool | None = None,
     ) -> tuple[PipelineRunResult, ...]:
+        """Run several examples (all by default) one after another."""
         keys = (
             tuple(example_keys)
             if example_keys is not None
@@ -194,6 +193,37 @@ class DataEngineeringPipeline:
             self.run(key, force_download=force_download)
             for key in keys
         )
+
+    def _run_agent_with_feedback(self, request: AgentRequest) -> tuple[Any, dict, list[dict]]:
+        """
+        Run the agent, then verify on the host and hand failures back.
+
+        After the agent reports completion, :meth:`_host_checks` runs every
+        check again. Failures are sent into the same agent session via
+        ``harness.resume`` up to ``config.feedback_rounds`` times; after that
+        the run fails. Returns (final agent result, dataset package
+        description, one record per round for provenance).
+        """
+        agent_result = self.harness.run(request, self.config.model)
+        rounds: list[dict] = []
+        rounds_allowed = self.config.feedback_rounds
+        for round_index in range(rounds_allowed + 1):
+            problems, record, package = self._host_checks(request, agent_result)
+            rounds.append({"round": round_index, "run_id": agent_result.run_id, **record, "problems": problems})
+            if not problems:
+                return agent_result, package, rounds
+            if round_index == rounds_allowed:
+                raise ValueError(
+                    f"Agent run {agent_result.run_id!r} still fails host checks after "
+                    f"{rounds_allowed} feedback round(s): " + " | ".join(problems)
+                )
+            agent_result = self.harness.resume(
+                request,
+                self.config.model,
+                agent_result,
+                self._feedback_prompt(problems, request.output_dir),
+            )
+        raise AssertionError("unreachable")
 
     def _host_checks(self, request: AgentRequest, agent_result) -> tuple[list[str], dict, dict | None]:
         """
@@ -250,6 +280,7 @@ class DataEngineeringPipeline:
 
     @staticmethod
     def _feedback_prompt(problems: list[str], output_dir: Path) -> str:
+        """Message sent back into the agent session when host checks fail."""
         listed = "\n".join(f"- {problem}" for problem in problems)
         return (
             "You reported completion, but the host re-ran the checks on "
@@ -264,6 +295,7 @@ class DataEngineeringPipeline:
     def _build_task_prompt(
         data_dir, output_dir, *, guidance: str = "", output_format: str = "csv"
     ) -> str:
+        """Per-run task prompt: data and output paths, expected artifacts, optional guidance."""
         train_name, test_name = split_file_names(output_format)
         prompt = (
             "Follow the system instructions completely. "
@@ -282,6 +314,7 @@ class DataEngineeringPipeline:
         return prompt
 
     def _create_run_output_dir(self, example_key: str) -> Path:
+        """Create a unique ``output/<key>/runs/<time>__<provider>__<model>__<id>`` folder."""
         timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         provider = self._path_component(self.config.model.provider_id)
         model = self._path_component(self.config.model.model_id)
@@ -292,6 +325,7 @@ class DataEngineeringPipeline:
 
     @staticmethod
     def _path_component(value: str) -> str:
+        """Make a provider or model ID safe as a folder name component."""
         component = re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-.")
         return (component or "unnamed")[:80]
 
@@ -317,6 +351,7 @@ class DataEngineeringPipeline:
         data_augmentation: bool = False,
         required_outputs: tuple[str, ...] = (PROCESSOR_FILENAME, "train.csv", "test.csv"),
     ) -> list[str]:
+        """Problems with the agent's outputs: missing files, no ``process()``, invalid ``augment.py``."""
         missing = [
             name
             for name in required_outputs
@@ -572,6 +607,7 @@ class DataEngineeringPipeline:
         source_data: dict,
         scratch: list[str] | None = None,
     ) -> None:
+        """Write ``provenance.json``: agent identity, artifact hashes, sources, checks, options."""
         model = self.config.model
         agent_identity = {
             "harness": agent_result.harness,
@@ -654,6 +690,7 @@ class DataEngineeringPipeline:
 
     @staticmethod
     def _sha256(path: Path) -> str:
+        """SHA-256 of a file, read in chunks."""
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):

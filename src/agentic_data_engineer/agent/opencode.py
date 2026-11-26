@@ -1,3 +1,11 @@
+"""OpenCode harness: drives an OpenCode server running in the sandbox container.
+
+The sandbox manager starts the container for the run directory; this harness
+creates a session over the OpenCode HTTP API (Python SDK), sends the task and
+continuations, retries transient provider errors, verifies the model actually
+used, and writes ``agent.log`` / ``agent_transcript.md``.
+"""
+
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +52,7 @@ class _SessionProviderError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class OpencodeSettings:
+    """Server URL, agent mode, timeouts, retry and continuation limits for OpenCode."""
     base_url: str = "http://127.0.0.1:54321"
     mode: str = "Agent"
     timeout_seconds: float = 1200
@@ -57,6 +66,7 @@ class OpencodeSettings:
     )
 
     def __post_init__(self) -> None:
+        """Reject negative retry or continuation limits."""
         if self.max_continuations < 0:
             raise ValueError("max_continuations must be non-negative")
         if self.max_provider_retries < 0:
@@ -77,6 +87,7 @@ class OpencodeHarness:
         attestation_reader: AttestationReader = read_sandbox_attestation,
         sandbox_manager: OpencodeSandboxManager | None = None,
     ) -> None:
+        """Create the harness; factories and readers are injectable for tests."""
         self.settings = settings or OpencodeSettings()
         self._client_factory = client_factory
         self._sleeper = sleeper
@@ -85,9 +96,11 @@ class OpencodeHarness:
 
     @property
     def name(self) -> str:
+        """Harness name recorded in provenance."""
         return "opencode"
 
     def run(self, request: AgentRequest, model: ModelConfig) -> AgentRunResult:
+        """Start the sandbox for this run, create a session and drive it with the task prompt."""
         request.output_dir.mkdir(parents=True, exist_ok=True)
         if self._sandbox_manager is not None:
             # The container mounts only this run directory, so it is
@@ -119,6 +132,11 @@ class OpencodeHarness:
         client = self._client_factory(base_url=self.settings.base_url)
         return self._drive(client, previous.run_id, request, model, message)
 
+    def close(self, request: AgentRequest) -> None:
+        """Stop the run's OpenCode container when this harness manages it."""
+        if self._sandbox_manager is not None:
+            self._sandbox_manager.stop(request.dataset.spec.key)
+
     def _drive(
         self,
         client: Any,
@@ -127,6 +145,13 @@ class OpencodeHarness:
         model: ModelConfig,
         first_prompt: str,
     ) -> AgentRunResult:
+        """
+        Send ``first_prompt`` and continuation prompts until the outputs exist.
+
+        Each turn streams events to ``agent.log`` in a watcher thread, retries
+        transient provider errors with backoff and checks that the requested
+        provider/model answered. Saves the transcript and returns the run result.
+        """
         response: Any = None
         event_attempt = 0
         missing = self._missing_outputs(request)
@@ -256,6 +281,7 @@ class OpencodeHarness:
         request: AgentRequest,
         model: ModelConfig,
     ) -> None:
+        """Check the container's attestation: example, data and output mounts, read-only data, provider key."""
         expected_key = request.dataset.spec.key
         expected_output = request.output_dir.resolve()
         expected_data = request.dataset.data_dir.resolve()
@@ -327,6 +353,7 @@ class OpencodeHarness:
 
     @staticmethod
     def _marker_path(marker: dict[str, Any], key: str) -> Path | None:
+        """Read a path from the attestation marker, or None if absent."""
         value = marker.get(key)
         if not isinstance(value, str) or not value:
             return None
@@ -334,6 +361,7 @@ class OpencodeHarness:
 
     @staticmethod
     def _is_within(path: Path, parent: Path) -> bool:
+        """Whether ``path`` is ``parent`` or inside it."""
         try:
             path.relative_to(parent)
         except ValueError:
@@ -348,6 +376,7 @@ class OpencodeHarness:
         append: bool,
         attempt_label: str,
     ) -> Thread | None:
+        """Start a thread that streams session events into ``agent.log``."""
         if not self.settings.stream_events:
             return None
         watcher = Thread(
@@ -365,20 +394,24 @@ class OpencodeHarness:
 
     @staticmethod
     def _join_watcher(watcher: Thread | None) -> None:
+        """Wait briefly for the event watcher thread to finish."""
         if watcher is not None:
             watcher.join(timeout=5)
 
     @staticmethod
     def _response_field(value, key: str):
+        """Read a field from an SDK object or a plain dict."""
         return value.get(key) if isinstance(value, dict) else getattr(value, key, None)
 
     @classmethod
     def _response_info(cls, response):
+        """Return the ``info`` part of a chat response (or the response itself)."""
         info = cls._response_field(response, "info")
         return info if info is not None else response
 
     @classmethod
     def _validate_response_model(cls, response, model: ModelConfig) -> None:
+        """Raise unless the response names the requested provider and model."""
         info = cls._response_info(response)
         provider = (
             cls._response_field(info, "providerID")
@@ -401,6 +434,7 @@ class OpencodeHarness:
 
     @staticmethod
     def _missing_outputs(request: AgentRequest) -> list[str]:
+        """List required artifacts (and augmentation audit problems) not yet on the host."""
         missing = [
             name
             for name in request.required_outputs
@@ -417,6 +451,7 @@ class OpencodeHarness:
 
     @staticmethod
     def _continuation_prompt(output_dir, missing: list[str]) -> str:
+        """Prompt for a follow-up turn that names the missing artifacts."""
         return (
             "Continue the same task. You became idle before completing it. "
             f"The host still cannot see these required artifacts in {output_dir}: "
@@ -429,6 +464,7 @@ class OpencodeHarness:
 
     @staticmethod
     def _latest_provider_error(client, session_id: str) -> str | None:
+        """Return the provider error of the session's last assistant message, if any."""
         for message in reversed(client.session.messages(session_id)):
             info = getattr(message, "info", None)
             if getattr(info, "role", None) != "assistant":
@@ -443,6 +479,7 @@ class OpencodeHarness:
 
     @staticmethod
     def _is_transient_provider_error(exc: Exception) -> bool:
+        """Whether an exception chain looks like a temporary provider failure."""
         messages: list[str] = []
         current: BaseException | None = exc
         while current is not None:
@@ -453,6 +490,7 @@ class OpencodeHarness:
 
     @staticmethod
     def _append_log_note(output_dir, session_id: str, note: str) -> None:
+        """Append a ``[harness]`` note to ``agent.log``."""
         run_log = output_dir / AGENT_LOG_NAME
         with run_log.open("a", encoding="utf-8") as stream:
             stream.write(f"\n[harness] {note}\n")

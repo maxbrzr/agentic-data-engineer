@@ -22,6 +22,7 @@ _BALANCE = ("balance", "target_counts", "class_column")
 
 
 def _columns(table: Table, columns: Sequence[str]) -> list[str]:
+    """Validate ``columns``: existing names, never the target."""
     if isinstance(columns, str) or not columns:
         raise ValueError("columns must be a non-empty list of column names.")
     cols = list(columns)
@@ -34,6 +35,7 @@ def _columns(table: Table, columns: Sequence[str]) -> list[str]:
 
 
 def _per_column(value: Any, column: str, name: str) -> Any:
+    """Pick a per-column value from a dict, or use the scalar for every column."""
     if isinstance(value, Mapping):
         if column not in value:
             raise ValueError(f"{name} has no entry for {column!r}.")
@@ -79,6 +81,7 @@ def multiplicative_noise(table, row, rng, columns, sigma):
 
 
 def _deficits(table: Table, sources, class_column, balance, target_counts) -> list[tuple[str, list[int], int]]:
+    """Rows to add per class: (class, candidate parents, count) from ``balance`` or ``target_counts``."""
     column = class_column or table.target
     if column is None:
         raise ValueError("Pass class_column= or create the Augmenter with target=.")
@@ -111,6 +114,7 @@ def _deficits(table: Table, sources, class_column, balance, target_counts) -> li
 
 @method("tabular.random_oversampling", "set", parameters=_BALANCE)
 def random_oversampling(ctx, sources, balance=False, target_counts=None, class_column=None):
+    """Duplicate random rows of each class until the requested counts are reached."""
     table, seed_for = ctx.table, ctx.seed_for
     out = []
     for label, parents, missing in _deficits(table, sources, class_column, balance, target_counts):
@@ -229,6 +233,7 @@ def temporal_interpolation(ctx, sources, group_column, time_column, columns, poi
 
 
 def _matrix(table: Table, indices: Sequence[int], cols: Sequence[str]) -> np.ndarray:
+    """Numeric matrix of the given rows and columns."""
     return np.array([[table.number(table.rows[i], c) for c in cols] for i in indices], dtype=float)
 
 
@@ -242,11 +247,13 @@ def _neighbours(distances: np.ndarray, k: int) -> np.ndarray:
 
 
 def _squared_distances(matrix: np.ndarray) -> np.ndarray:
+    """Pairwise squared Euclidean distances between the rows of a matrix."""
     diff = matrix[:, None, :] - matrix[None, :, :]
     return np.einsum("ijk,ijk->ij", diff, diff)
 
 
 def _class_column(table: Table, class_column: str | None) -> str:
+    """The column that defines classes (``class_column`` or the Augmenter target)."""
     column = class_column or table.target
     if column is None:
         raise ValueError("Pass class_column= or create the Augmenter with target=.")
@@ -254,6 +261,7 @@ def _class_column(table: Table, class_column: str | None) -> str:
 
 
 def _interpolated(table, parent_row, a_values, b_values, cols, gap) -> dict:
+    """Copy of a parent row with ``cols`` interpolated towards a neighbour by ``gap``."""
     row = dict(parent_row)
     for position, column in enumerate(cols):
         start, end = a_values[position], b_values[position]
@@ -323,6 +331,7 @@ def borderline_smote(ctx, sources, columns, k_neighbors=5, m_neighbors=10, balan
 
 
 def _largest_remainder(total: int, weights: Sequence[float]) -> list[int]:
+    """Split ``total`` into integer counts proportional to ``weights`` (deterministic)."""
     raw = [total * w / sum(weights) for w in weights]
     counts = [int(np.floor(value)) for value in raw]
     order = sorted(range(len(raw)), key=lambda i: (-(raw[i] - counts[i]), i))
@@ -367,6 +376,7 @@ def adasyn(ctx, sources, columns, k_neighbors=5, balance=False, target_counts=No
 
 
 def _categorical(table: Table, categorical_columns: Sequence[str]) -> list[str]:
+    """Validate ``categorical_columns``: existing names, never the target."""
     if isinstance(categorical_columns, str) or not categorical_columns:
         raise ValueError("categorical_columns must be a non-empty list.")
     cats = list(categorical_columns)

@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 
 def _csv_env(name: str, default: str) -> list[str]:
+    """Read a comma-separated environment variable as a list."""
     return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
 
 
@@ -44,6 +45,7 @@ register_tools(mcp)
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(_request: Request) -> Response:
+    """Liveness endpoint for the Docker healthcheck."""
     return JSONResponse({"status": "ok"})
 
 

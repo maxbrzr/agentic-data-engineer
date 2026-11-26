@@ -1,3 +1,5 @@
+"""The configured example datasets and URL-derived dataset specs."""
+
 import hashlib
 import os
 import re

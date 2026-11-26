@@ -1,3 +1,5 @@
+"""Pipeline configuration and system-prompt composition (augmentation and output-format placeholders)."""
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,19 +40,23 @@ class PipelineConfig:
     feedback_rounds: int = 2
 
     def __post_init__(self) -> None:
+        """Reject unknown output formats and resolve paths."""
         split_file_names(self.output_format)  # rejects unknown formats
         object.__setattr__(self, "workspace_root", self.workspace_root.expanduser().resolve())
         object.__setattr__(self, "prompt_path", self.prompt_path.expanduser().resolve())
 
     @property
     def data_root(self) -> Path:
+        """Folder holding the downloaded raw datasets (``data/``)."""
         return self.workspace_root / "data"
 
     @property
     def output_root(self) -> Path:
+        """Folder holding all run outputs (``output/``)."""
         return self.workspace_root / "output"
 
     def load_system_prompt(self) -> str:
+        """Read the system prompt and fill in the augmentation policy and output-format rules."""
         if not self.prompt_path.is_file():
             raise FileNotFoundError(f"Agent prompt does not exist: {self.prompt_path}")
         prompt = self.prompt_path.read_text(encoding="utf-8")

@@ -29,6 +29,7 @@ SUPPORTED_AUDIO_EXTENSIONS = {
 
 
 def _require_dataframe(df: pd.DataFrame, name: str) -> None:
+    """Raise unless the value is a pandas DataFrame."""
     if not isinstance(df, pd.DataFrame):
         raise ValueError(f"{name} must be a pandas DataFrame, got {type(df).__name__}.")
 
@@ -39,6 +40,7 @@ def _require_columns(
     *,
     dataframe_name: str,
 ) -> None:
+    """Raise when any of ``columns`` is missing."""
     missing = [column for column in columns if column not in df.columns]
     if missing:
         raise ValueError(f"{dataframe_name} is missing required columns: {missing}.")
@@ -262,6 +264,7 @@ def test_split_schema(train_df: pd.DataFrame, test_df: pd.DataFrame) -> None:
 
 
 def _row_hashes(df: pd.DataFrame, columns: Sequence[str]) -> pd.Index:
+    """Unique hashes of the rows over ``columns``."""
     _require_columns(df, columns, dataframe_name="DataFrame")
     return pd.Index(pd.util.hash_pandas_object(df[list(columns)], index=False).unique())
 
@@ -312,6 +315,7 @@ def test_no_group_leakage(
 def _datetime_values(
     df: pd.DataFrame, time_col: str | None, split_name: str
 ) -> pd.Series:
+    """Timestamps of a split, from ``time_col`` or a DatetimeIndex."""
     if time_col is None:
         if not isinstance(df.index, pd.DatetimeIndex):
             raise ValueError(
@@ -469,6 +473,7 @@ def test_image_manifests(
         def parse_label_lists(
             series: pd.Series, split_name: str
         ) -> tuple[set[str | int], type]:
+            """Parse multi-label cells of one split and check a single element type."""
             observed: set[str | int] = set()
             element_type: type | None = None
             for row_index, value in series.items():
@@ -1001,6 +1006,7 @@ def test_image_augmentation_pixels(
     fingerprints = {}
 
     def pixel_fingerprint(file_name: str) -> tuple:
+        """Mode, shape, dtype and pixel hash of an image (cached)."""
         if file_name not in fingerprints:
             # Variants written by ade_augment live in train/augmented/.
             folder = "augmented" if file_name.startswith("train/augmented/") else "images"
@@ -1181,6 +1187,7 @@ def test_augmentation_targets(
 
     # Normalize only label sets; scalar targets retain their original values.
     def target_value(value, column):
+        """Comparable target value; multi-label cells become label sets."""
         if column in multi_label:
             if isinstance(value, str):
                 try:
@@ -1225,6 +1232,7 @@ def _split_manifest_path(root: Path, split_name: str) -> Path:
 
 
 def _read_manifest(path: Path) -> pd.DataFrame:
+    """Read a CSV or Parquet manifest."""
     if path.suffix == ".parquet":
         return pd.read_parquet(path)
     return pd.read_csv(path)

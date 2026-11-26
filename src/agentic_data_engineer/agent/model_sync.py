@@ -44,6 +44,7 @@ def render_opencode_config(existing: dict) -> dict:
 
 
 def render_pi_models() -> dict:
+    """Build ``docker/pi/models.json`` from the provider catalog."""
     return {
         "providers": {
             p.id: {
@@ -64,6 +65,7 @@ def render_pi_models() -> dict:
 
 
 def rendered_files(root: Path) -> dict[Path, str]:
+    """Map each generated config file to the content it should have."""
     existing = json.loads((root / OPENCODE_CONFIG).read_text(encoding="utf-8"))
     return {
         root / OPENCODE_CONFIG: _dump(render_opencode_config(existing)),
@@ -72,6 +74,7 @@ def rendered_files(root: Path) -> dict[Path, str]:
 
 
 def stale_files(root: Path) -> list[Path]:
+    """Generated config files whose content differs from the provider catalog."""
     return [
         path
         for path, content in rendered_files(root).items()
@@ -109,6 +112,7 @@ def check_live(root: Path) -> int:
 
 
 def _fetch_model_ids(provider: Provider, root: Path) -> set[str]:
+    """Ask a provider's ``/models`` endpoint for its live model IDs."""
     key = os.environ.get(provider.api_key_env) or _dotenv_value(
         root / ".env", provider.api_key_env
     )
@@ -123,6 +127,7 @@ def _fetch_model_ids(provider: Provider, root: Path) -> set[str]:
 
 
 def _dotenv_value(path: Path, name: str) -> str | None:
+    """Read one variable from a ``.env`` file without loading it into the environment."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -135,10 +140,12 @@ def _dotenv_value(path: Path, name: str) -> str | None:
 
 
 def _dump(data: dict) -> str:
+    """Serialize JSON the way the generated files are stored."""
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point of ``scripts/sync-models`` (write, ``--check`` or ``--check-live``)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")

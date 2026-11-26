@@ -737,6 +737,24 @@ class PipelineArchitectureTests(unittest.TestCase):
                 pipeline.run_spec(TCM_SPEC)
             self.assertEqual(1, len(harness.feedback))
 
+    def test_harness_is_closed_after_success_and_failure(self):
+        class ClosingHarness(FakeHarness):
+            closed = 0
+
+            def close(self, request):
+                ClosingHarness.closed += 1
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            self._pipeline(root, ClosingHarness()).run_spec(TCM_SPEC)
+            self.assertEqual(1, ClosingHarness.closed)
+            failing = self._pipeline(root, ClosingHarness(), check_runner=type(
+                "R", (), {"name": "r", "call": lambda self, tool, args: {"ok": False, "problems": ["bad"]}}
+            )(), rounds=0)
+            with self.assertRaises(ValueError):
+                failing.run_spec(TCM_SPEC)
+            self.assertEqual(2, ClosingHarness.closed)
+
     def test_failed_processor_check_is_handed_back(self):
         class FlakyChecker(FakeProcessorChecker):
             def check(self, package_dir, expected, *, raw_dir=None):

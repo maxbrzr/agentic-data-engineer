@@ -1,3 +1,5 @@
+"""Retrieve datasets through dcat-ap-hub: local folder, packaged record, or catalog URL."""
+
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -36,6 +38,7 @@ class DcatApHubRetriever:
         file_dataset_factory: FileDatasetFactory = Dataset.from_file,
         verbose: bool = True,
     ) -> None:
+        """Create the retriever; the dataset factories are injectable for tests."""
         self._dataset_factory = dataset_factory
         self._local_dataset_factory = local_dataset_factory
         self._file_dataset_factory = file_dataset_factory
@@ -48,6 +51,7 @@ class DcatApHubRetriever:
         *,
         force: bool = False,
     ) -> RetrievedDataset:
+        """Download (or reuse) the dataset and describe the files it contains."""
         destination_root = Path(destination_root).expanduser().resolve()
         validate_dataset_key(spec.key)
         metadata_resource = self._metadata_resource(spec)
@@ -148,6 +152,7 @@ class DcatApHubRetriever:
 
     @staticmethod
     def _metadata_resource(spec: DatasetSpec) -> Path | None:
+        """Absolute path of the spec's packaged DCAT-AP record, or None."""
         if spec.metadata_resource is None:
             return None
         package_root = Path(__file__).resolve().parent
