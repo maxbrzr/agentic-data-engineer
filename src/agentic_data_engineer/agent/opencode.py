@@ -280,6 +280,7 @@ class OpencodeHarness:
             output_dir=request.output_dir,
             artifacts=artifacts,
             metadata=metadata,
+            tool_calls=tuple(saved_paths.get("tool_calls", ())),
         )
 
     def _validate_sandbox(

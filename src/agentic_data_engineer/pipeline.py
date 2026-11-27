@@ -33,7 +33,6 @@ from .contracts import (
     AUGMENT_FILENAME,
     AUGMENTATION_AUDIT_NAME,
     PROCESSOR_FILENAME,
-    VALIDATION_PLAN_NAME,
     CheckRunner,
     AgentHarness,
     AgentRequest,
@@ -260,6 +259,7 @@ class DataEngineeringPipeline:
                 self.check_runner,
                 output_dir,
                 augmentation=augmentation,
+                tool_calls=agent_result.tool_calls,
                 tool_run_dir=request.agent_output_dir,
             )
             problems += check_problems
@@ -306,9 +306,9 @@ class DataEngineeringPipeline:
             "You reported completion, but the host re-ran the checks on "
             f"{output_dir} and found these problems:\n{listed}\n\n"
             "Resume from the work already done; do not restart exploration. Fix "
-            "the causes in processor.py (and augment.py), re-export, rerun the "
-            f"affected validations, update {AGENT_REPORT_NAME} and "
-            f"{VALIDATION_PLAN_NAME}, and finish again only when every check passes."
+            "the causes in processor.py (and augment.py), re-export, call the "
+            f"affected validators again, update {AGENT_REPORT_NAME}, and finish "
+            "again only when every check passes."
         )
 
     @staticmethod
@@ -426,7 +426,6 @@ class DataEngineeringPipeline:
             augmented_train_name(output_format),
             *SPLIT_ASSET_DIRS,
             AGENT_REPORT_NAME,
-            VALIDATION_PLAN_NAME,
             AUGMENTATION_AUDIT_NAME,
             AUGMENTATION_PREVIEW_NAME,
             AGENT_LOG_NAME,

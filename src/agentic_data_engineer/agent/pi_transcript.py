@@ -70,6 +70,25 @@ def build_pi_transcript(session_dir: Path, run_id: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def pi_tool_calls(session_dir: Path) -> list[dict[str, Any]]:
+    """Every tool call of the Pi session in order, as ``{"tool": name, "arguments": {...}}``."""
+    calls = []
+    for entry in _read_entries(session_dir):
+        message = entry.get("message")
+        if entry.get("type") != "message" or not isinstance(message, dict):
+            continue
+        if message.get("role") != "assistant" or not isinstance(message.get("content"), list):
+            continue
+        for part in message["content"]:
+            if isinstance(part, dict) and part.get("type") == "toolCall":
+                arguments = part.get("arguments")
+                calls.append({
+                    "tool": part.get("name"),
+                    "arguments": arguments if isinstance(arguments, dict) else {},
+                })
+    return calls
+
+
 def _read_entries(session_dir: Path) -> list[dict[str, Any]]:
     """Read all JSON lines of the session files in order."""
     entries: list[dict[str, Any]] = []

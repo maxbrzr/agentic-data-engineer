@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import json
 import os
@@ -719,12 +720,13 @@ class PipelineArchitectureTests(unittest.TestCase):
             def run(self, request, model):
                 result = super().run(request, model)
                 (request.output_dir / "train.csv").write_text("feature,target\nnan,0\n")
-                (request.output_dir / "validation.json").write_text(json.dumps({
-                    "modality": "tabular",
-                    "checks": [{"tool": "validate_tabular",
-                                "arguments": {"target_col": "target", "task_type": "classification"}}],
-                }))
-                return result
+                # The session's tool calls, as the Pi harness reports them.
+                return dataclasses.replace(result, tool_calls=(
+                    {"tool": "bash", "arguments": {"command": "ls"}},
+                    {"tool": "mcp__ade_tools__validate_tabular",
+                     "arguments": {"run_dir": "/workspace/elsewhere", "target_col": "target",
+                                   "task_type": "classification"}},
+                ))
 
             def resume(self, request, model, previous, message):
                 super().resume(request, model, previous, message)
@@ -753,9 +755,12 @@ class PipelineArchitectureTests(unittest.TestCase):
             container_run = to_sandbox(result.provenance_path.parent, root)
             self.assertTrue(container_run.startswith("/workspace/output/"))
             self.assertTrue(all(args["run_dir"] == container_run for _, args in runner.calls))
-            self.assertTrue((result.provenance_path.parent / "validation.json").is_file())
+            self.assertEqual(
+                {"target_col": "target", "task_type": "classification"},
+                validation["rounds"][-1]["checks"][1]["arguments"],
+            )
 
-    def test_missing_validation_plan_fails_after_feedback_rounds(self):
+    def test_missing_validator_call_fails_after_feedback_rounds(self):
         class OkRunner:
             name = "ok"
 
@@ -765,7 +770,7 @@ class PipelineArchitectureTests(unittest.TestCase):
         harness = FakeHarness()
         with tempfile.TemporaryDirectory() as temp_dir:
             pipeline = self._pipeline(Path(temp_dir).resolve(), harness, check_runner=OkRunner(), rounds=1)
-            with self.assertRaisesRegex(ValueError, "after 1 feedback round.*validation.json is missing"):
+            with self.assertRaisesRegex(ValueError, "after 1 feedback round.*never called validate_tabular"):
                 pipeline.run_spec(TCM_SPEC)
             self.assertEqual(1, len(harness.feedback))
 

@@ -6,8 +6,8 @@ containers: stopping or restarting an agent never stops this server.
 
 Status: OpenCode (`ade-tools_<tool>`) and Pi 1.6.1 (`mcp__ade_tools__<tool>`,
 configured in `docker/pi/mcp.json`) both connect natively. After the
-agent finishes, the host replays the calls declared in `validation.json`
-against this server (`agentic_data_engineer.host_checks`) and hands failures
+agent finishes, the host replays the agent's last call of each validator (taken from
+the session's tool calls) against this server (`agentic_data_engineer.host_checks`) and hands failures
 back to the agent.
 
 ## Tools

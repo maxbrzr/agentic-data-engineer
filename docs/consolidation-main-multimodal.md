@@ -76,7 +76,8 @@ is where we fix what does not fit yet before merging into `main`.
    the processor check combines raw + package with hard links.
 4. ~~**Pi and the MCP server.**~~ **Done:** Pi reaches the MCP tools through
    its `ade-tools` extension (Pi has no built-in MCP). The host replays the
-   agent's declared checks (`validation.json`) after every run and hands
+   agent's last call of each validator (read from the session; `validation.json`
+   was dropped) after every run and hands
    failures back to the agent session (`--feedback-rounds`, default 2).
 5. ~~**Default model.**~~ **Decided:** `kit/kit.deepseek-v4-flash` for both
    harnesses; `--provider opencode` defaults to `mimo-v2.6-flash-free`.

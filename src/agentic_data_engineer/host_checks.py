@@ -1,32 +1,27 @@
 """Re-run the agent's validation tools on the host after the agent finishes.
 
-The agent declares the validator calls it used in ``validation.json``::
+The agent calls the MCP validators while it works. The harness reports every
+tool call of the session (``AgentRunResult.tool_calls``); the host takes the
+agent's last call of each validator, replays it against the same MCP server
+(``run_dir`` is always set by the host), adds ``check_split_manifests`` and
+returns the problems so the pipeline can hand them back to the agent.
 
-    {
-      "modality": "tabular",
-      "checks": [
-        {"tool": "validate_tabular",
-         "arguments": {"target_col": "failure", "task_type": "classification"}}
-      ]
-    }
-
-The host replays them against the same MCP server (``run_dir`` is always set by
-the host), adds the checks that always apply, and returns the problems so the
-pipeline can hand them back to the agent.
+Which validators are required follows from the exported manifest, not from a
+declaration: each ``<modality>_file_name`` column needs its validator,
+a manifest without file columns needs ``validate_tabular``, and augmentation
+needs ``validate_augmentation``.
 """
 
 import csv
 import json
 import urllib.error
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from .contracts import VALIDATION_PLAN_NAME, CheckError
+from .contracts import CheckError
 
-MODALITIES = ("tabular", "image", "audio", "document", "multimodal")
-MODALITY_TOOLS = {"tabular": "validate_tabular", "image": "validate_image", "audio": "validate_audio"}
 ALLOWED_TOOLS = (
     "check_split_manifests",
     "validate_tabular",
@@ -35,7 +30,16 @@ ALLOWED_TOOLS = (
     "validate_series",
     "validate_augmentation",
 )
-SERIES_COLUMN = "series_file_name"
+# Manifest reference column -> validator it requires.
+FILE_COLUMN_TOOLS = {
+    "image_file_name": "validate_image",
+    "audio_file_name": "validate_audio",
+    "series_file_name": "validate_series",
+}
+FILE_COLUMNS = (*FILE_COLUMN_TOOLS, "document_file_name")
+AUGMENTABLE_TOOLS = ("validate_tabular", "validate_image", "validate_audio")
+# How the harnesses name the ade-tools MCP server's tools.
+TOOL_PREFIXES = ("mcp__ade_tools__", "ade-tools_", "ade_tools_")
 DEFAULT_MCP_URL = "http://127.0.0.1:8765/mcp"
 
 
@@ -124,38 +128,43 @@ def _parse_rpc(body: str, content_type: str) -> dict:
     return json.loads(body)
 
 
-def read_plan(output_dir: Path) -> tuple[dict | None, list[str]]:
-    """Load and check validation.json; returns (plan, problems)."""
-    path = Path(output_dir) / VALIDATION_PLAN_NAME
-    if not path.is_file():
-        return None, [
-            f"{VALIDATION_PLAN_NAME} is missing: list the validator calls you ran "
-            "(see the system prompt, section Validate)."
-        ]
-    try:
-        plan = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return None, [f"{VALIDATION_PLAN_NAME} is not valid JSON: {exc}"]
-    problems = []
-    if not isinstance(plan, dict) or not isinstance(plan.get("checks"), list):
-        return None, [f'{VALIDATION_PLAN_NAME} must be an object with a "checks" list.']
-    if plan.get("modality") not in MODALITIES:
-        problems.append(f'{VALIDATION_PLAN_NAME}: "modality" must be one of {list(MODALITIES)}.')
-    for index, check in enumerate(plan["checks"]):
-        if not isinstance(check, dict) or check.get("tool") not in ALLOWED_TOOLS:
-            problems.append(f"{VALIDATION_PLAN_NAME}: checks[{index}].tool must be one of {list(ALLOWED_TOOLS)}.")
-        elif not isinstance(check.get("arguments", {}), dict):
-            problems.append(f"{VALIDATION_PLAN_NAME}: checks[{index}].arguments must be an object.")
-    return plan, problems
+def validator_calls(tool_calls: Iterable[Mapping[str, Any]]) -> list[dict]:
+    """
+    The agent's last call of each validator, in first-call order.
+
+    Harness prefixes are removed and ``run_dir`` is dropped (the host sets it).
+    Calls of one tool with a different ``file_column`` (or, for augmentation,
+    ``modality``) are kept apart, so two image columns are both replayed.
+    """
+    latest: dict[tuple, dict] = {}
+    for call in tool_calls:
+        tool = normalize_tool_name(call.get("tool"))
+        arguments = call.get("arguments")
+        if tool not in ALLOWED_TOOLS or tool == "check_split_manifests" or not isinstance(arguments, Mapping):
+            continue
+        arguments = {key: value for key, value in arguments.items() if key != "run_dir"}
+        key = (tool, arguments.get("file_column"), arguments.get("modality"))
+        # Updating a key keeps its first position: first-call order, last arguments.
+        latest[key] = {"tool": tool, "arguments": arguments}
+    return list(latest.values())
 
 
-def required_tools(plan: Mapping[str, Any], *, augmentation: bool) -> list[str]:
-    """Validator tools a plan must declare for its modality (and augmentation)."""
-    modality = plan.get("modality")
-    tools = []
-    if modality in MODALITY_TOOLS:
-        tools.append(MODALITY_TOOLS[modality])
-    if augmentation and modality in ("tabular", "image", "audio"):
+def normalize_tool_name(name: Any) -> str:
+    """Tool name without the harness's MCP prefix (``mcp__ade_tools__``, ``ade-tools_``)."""
+    name = str(name or "")
+    for prefix in TOOL_PREFIXES:
+        if name.startswith(prefix):
+            return name[len(prefix):]
+    return name
+
+
+def required_tools(columns: Iterable[str], *, augmentation: bool) -> list[str]:
+    """Validators the exported manifest needs, judged by its column names."""
+    columns = set(columns)
+    tools = [tool for column, tool in FILE_COLUMN_TOOLS.items() if column in columns]
+    if not columns & set(FILE_COLUMNS):
+        tools.append("validate_tabular")
+    if augmentation and set(tools) & set(AUGMENTABLE_TOOLS):
         tools.append("validate_augmentation")
     return tools
 
@@ -165,39 +174,32 @@ def run_host_checks(
     output_dir: Path,
     *,
     augmentation: bool,
+    tool_calls: Iterable[Mapping[str, Any]] = (),
     tool_run_dir: str | None = None,
 ) -> tuple[list[str], list[dict]]:
     """
-    Replay the declared checks plus the mandatory ones; returns (problems, records).
+    Replay the agent's validator calls plus the mandatory ones; returns (problems, records).
 
-    ``output_dir`` is the host run folder (``validation.json`` is read there);
+    ``output_dir`` is the host run folder (its manifest decides the required
+    validators); ``tool_calls`` are the session's tool calls from the harness;
     ``tool_run_dir`` is the same folder as the MCP server sees it
     (``/workspace/...``), defaulting to the host path.
     """
     output_dir = Path(output_dir).resolve()
     tool_run_dir = tool_run_dir or str(output_dir)
-    plan, problems = read_plan(output_dir)
-    if plan is None:
-        return problems, []
-    declared: Sequence[dict] = [c for c in plan["checks"] if isinstance(c, dict) and c.get("tool") in ALLOWED_TOOLS]
-    names = [c["tool"] for c in declared]
-    multimodal = plan.get("modality") == "multimodal"
-    if multimodal and not set(names) & set(MODALITY_TOOLS.values()):
-        problems.append(
-            f"{VALIDATION_PLAN_NAME}: a multimodal run must declare the validator of every included modality."
-        )
-    required = required_tools(plan, augmentation=augmentation)
-    if SERIES_COLUMN in _manifest_columns(output_dir):
-        required.append("validate_series")
-    for tool in required:
-        if tool not in names:
-            problems.append(f"{VALIDATION_PLAN_NAME} does not declare the required {tool} call.")
-    calls = [{"tool": "check_split_manifests", "arguments": {}}]
-    calls += [c for c in declared if c["tool"] != "check_split_manifests"]
+    declared = validator_calls(tool_calls)
+    names = {call["tool"] for call in declared}
+    problems = [
+        f"you never called {tool} (see the modality skill, section Validation); "
+        "call it on the final export and fix what it reports."
+        for tool in required_tools(_manifest_columns(output_dir), augmentation=augmentation)
+        if tool not in names
+    ]
+    calls = [{"tool": "check_split_manifests", "arguments": {}}, *declared]
     records = []
     for call in calls:
-        arguments = {**call.get("arguments", {}), "run_dir": tool_run_dir}
-        record = {"tool": call["tool"], "arguments": {k: v for k, v in arguments.items() if k != "run_dir"}}
+        arguments = {**call["arguments"], "run_dir": tool_run_dir}
+        record = {"tool": call["tool"], "arguments": dict(call["arguments"])}
         try:
             result = runner.call(call["tool"], arguments)
         except CheckError as exc:

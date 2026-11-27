@@ -22,7 +22,6 @@ AGENT_REPORT_NAME = "report.md"
 AUGMENT_FILENAME = "augment.py"
 AUGMENTATION_AUDIT_NAME = "augmentation.csv"
 # The agent's declaration of the validator calls the host replays after the run.
-VALIDATION_PLAN_NAME = "validation.json"
 
 OUTPUT_FORMATS = ("csv", "parquet")
 
@@ -120,6 +119,9 @@ class AgentRunResult:
     message_id: str | None = None
     artifacts: tuple[Path, ...] = ()
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    # Every tool call of the session in order, as {"tool": harness tool name,
+    # "arguments": {...}}; the host replays the validator calls among them.
+    tool_calls: tuple[Mapping[str, Any], ...] = ()
 
 
 @runtime_checkable

@@ -75,7 +75,7 @@ if the configs drift.
 
 ```text
 dataset → dcat-ap-hub download → metadata preflight
-  → agent in Docker sandbox: processor.py, train/test, report.md, validation.json (+ augment.py)
+  → agent in Docker sandbox: processor.py, train/test, report.md (+ augment.py)
   → host checks (failures go back into the same agent session)
   → isolated re-run of process()/augment() → package → croissant.json + provenance.json
 ```
@@ -93,11 +93,11 @@ dataset → dcat-ap-hub download → metadata preflight
   (`check_split_manifests`, `validate_tabular|image|audio|series`,
   `validate_augmentation`). OpenCode sees them as `ade-tools_<tool>`, Pi as
   `mcp__ade_tools__<tool>`.
-- **Host checks:** the agent lists its validator calls in `validation.json`.
-  After it reports completion, the host:
-  1. replays those calls;
+- **Host checks:** after the agent reports completion, the host:
+  1. replays the agent's last call of each validator, read from the session;
+     the manifest's file columns decide which validators are required;
   2. adds `check_split_manifests`;
-  3. checks `augment.py`;
+  3. checks `report.md` (required sections) and `augment.py`;
   4. re-runs `process()` (and `augment()`) in a separate container with no
      network, requiring byte-identical manifests and files below `train/` and
      `test/`.
@@ -141,7 +141,6 @@ output/<example>/runs/<time>__<provider>__<model>__<id>/
 ├── processor.py            # process(data_dir, output_dir): parse, split, export
 ├── train.csv  test.csv     # or .parquet; assets in train/ and test/
 ├── report.md               # the agent's decisions
-├── validation.json         # validator calls, replayed by the host
 ├── augment.py  train_augmented.csv  augmentation.csv   # only with --augment
 ├── croissant.json  provenance.json
 ├── data/                   # AI-ready package: record, processor.py (+ augment.py, ade_augment/)

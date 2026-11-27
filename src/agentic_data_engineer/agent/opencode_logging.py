@@ -319,15 +319,20 @@ def watch_session_events(
         )
 
 
-def save_session_messages(client: Opencode, session_id: str, output_dir: Path) -> dict[str, Path]:
-    """Persist the finished opencode session as a readable Markdown transcript."""
+def save_session_messages(client: Opencode, session_id: str, output_dir: Path) -> dict[str, Any]:
+    """
+    Persist the finished opencode session as a readable Markdown transcript.
+
+    Returns the ``run_log`` and ``report`` paths and the session's
+    ``tool_calls`` in order (``{"tool": ..., "arguments": {...}}``).
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     messages = client.session.messages(session_id)
 
     report_path = output_dir / AGENT_TRANSCRIPT_NAME
     run_log_path = output_dir / AGENT_LOG_NAME
 
-    report, _tools = _build_session_report(messages, session_id)
+    report, tools = _build_session_report(messages, session_id)
     report_path.write_text(report, encoding="utf-8")
     with run_log_path.open("a", encoding="utf-8") as log_file:
         _write_log_line(
@@ -335,4 +340,9 @@ def save_session_messages(client: Opencode, session_id: str, output_dir: Path) -
             f"\nFinished: {datetime.now().isoformat(timespec='seconds')}",
         )
 
-    return {"run_log": run_log_path, "report": report_path}
+    tool_calls = [
+        {"tool": record["tool"], "arguments": record.get("input") or {}}
+        for record in tools
+        if isinstance(record.get("input", {}), dict)
+    ]
+    return {"run_log": run_log_path, "report": report_path, "tool_calls": tool_calls}

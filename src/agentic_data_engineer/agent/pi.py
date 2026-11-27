@@ -9,6 +9,7 @@ session is rendered to ``agent_transcript.md``.
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,7 +29,7 @@ from ..contracts import (
     AgentRunResult,
     ModelConfig,
 )
-from .pi_transcript import build_pi_transcript
+from .pi_transcript import build_pi_transcript, pi_tool_calls
 from .provider_env import require_provider_environment
 
 CommandRunner = Callable[..., Any]
@@ -41,6 +42,8 @@ LOG_DROPPED_EVENTS = frozenset(
 )
 # Longer strings in agent.log are cut; the transcript keeps the full text.
 LOG_TEXT_LIMIT = 2000
+# Pi session files in the run folder; needed only while the run continues.
+SESSION_DIR_NAME = ".pi-sessions"
 
 TRANSIENT_PROVIDER_MARKERS = (
     "no provider available",
@@ -119,6 +122,8 @@ class PiHarness:
         self._command_runner = command_runner
         self._sleeper = sleeper
         self._progress_channel: str | None = None
+        # Last Pi session id per run folder, for the transcript written at close.
+        self._run_ids: dict[Path, str] = {}
 
     @property
     def name(self) -> str:
@@ -147,7 +152,20 @@ class PiHarness:
         return self._drive(launcher, request, model, message, resume_from=previous)
 
     def close(self, request: AgentRequest) -> None:
-        """Nothing to release: every Pi turn runs in its own ``--rm`` container."""
+        """
+        Delete the Pi session files once the run, feedback rounds included, is over.
+
+        Every turn runs in its own ``--rm`` container, so there is no container
+        to stop. ``.pi-sessions/`` is only needed to continue the session; its
+        content stays in ``agent_transcript.md`` and ``agent.log``. The
+        transcript is written again first, so a run that failed before writing
+        it does not lose the conversation.
+        """
+        session_dir = request.output_dir / SESSION_DIR_NAME
+        if any(session_dir.glob("*.jsonl")):
+            transcript = build_pi_transcript(session_dir, self._run_ids.get(request.output_dir, "unknown"))
+            (request.output_dir / AGENT_TRANSCRIPT_NAME).write_text(transcript, encoding="utf-8")
+        shutil.rmtree(session_dir, ignore_errors=True)
 
     def _drive(
         self,
@@ -166,7 +184,7 @@ class PiHarness:
         is continued and the earlier log is kept. Writes ``agent.log`` and
         ``agent_transcript.md`` and returns the run result.
         """
-        session_dir = request.output_dir / ".pi-sessions"
+        session_dir = request.output_dir / SESSION_DIR_NAME
         log_path = request.output_dir / AGENT_LOG_NAME
         event_chunks: list[str] = []
         run_id: str | None = None
@@ -194,7 +212,7 @@ class PiHarness:
                         "system_prompt": request.system_prompt,
                         "task_prompt": prompt,
                         # Container path; the runner checks it is inside the run folder.
-                        "session_dir": f"{request.agent_output_dir}/.pi-sessions",
+                        "session_dir": f"{request.agent_output_dir}/{SESSION_DIR_NAME}",
                         "continue_session": continuation > 0 or resume_from is not None,
                     }
                 )
@@ -223,6 +241,8 @@ class PiHarness:
                     f"but {', '.join(f'{p}/{m}' for p, m in sorted(unexpected))} answered."
                 )
             run_id = parsed_id or run_id
+            if run_id:
+                self._run_ids[request.output_dir] = run_id
             message_id = parsed_message_id or message_id
             missing = self._missing_outputs(request)
             if not missing:
@@ -265,6 +285,7 @@ class PiHarness:
                 "provider_id": model.provider_id,
                 "model_id": model.model_id,
             },
+            tool_calls=tuple(pi_tool_calls(session_dir)),
         )
 
     def _run_with_provider_retries(
