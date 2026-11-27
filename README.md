@@ -144,12 +144,12 @@ output/<example>/runs/<time>__<provider>__<model>__<id>/
 ├── augment.py  train_augmented.csv  augmentation.csv   # only with --augment
 ├── croissant.json          # Croissant 1.1: manifests, record sets, asset FileSets
 ├── provenance.jsonld       # PROV-O: activity, agents, every run and raw file with its hash
-├── data/                   # AI-ready package: DCAT-AP record, processor.py (+ augment.py, ade_augment/)
+├── package/                # publishable package: DCAT-AP record, processor.py (+ augment.py, ade_augment/)
 ├── scratch/                # anything else the agent left behind
 └── agent.log  agent_transcript.md
 ```
 
-**Metadata for the catalog.** `data/dcat-ap-metadata.jsonld` is a DCAT-AP
+**Metadata for the catalog.** `package/dcat-ap-metadata.jsonld` is a DCAT-AP
 record of the AI-ready dataset: its own title and description, the raw
 record's license, keywords, themes and creators, `prov:wasDerivedFrom` and
 `dct:source` the raw dataset (by URI; the raw files stay its distributions),
@@ -161,7 +161,7 @@ round, the processor check), the agents and one entity per run file and per
 raw file, each with its SHA-256 and origin.
 
 Files will be hosted on S3, so every hosting-dependent URL in the three files
-is a placeholder (`https://ade.invalid/package/…`, `https://ade.invalid/dataset`)
+is a placeholder (`https://ade.invalid/run/…`, `https://ade.invalid/dataset`)
 that the upload step replaces ([docs/publish-to-s3.md](docs/publish-to-s3.md),
 not implemented yet). [docs/dcat-ap-hub-interface.md](docs/dcat-ap-hub-interface.md)
 tracks what dcat-ap-hub still needs, e.g. following `prov:wasDerivedFrom` to

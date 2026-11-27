@@ -153,11 +153,11 @@ class HubContractTests(unittest.TestCase):
 
     def test_draft_record_declares_processor_with_hub_profile(self):
         _, output_dir = self._run_fake_agent()
-        draft = json.loads((output_dir / "data" / "dcat-ap-metadata.jsonld").read_text())
+        draft = json.loads((output_dir / "package" / "dcat-ap-metadata.jsonld").read_text())
         [processor] = [n for n in draft["@graph"] if n.get("@id", "").endswith("#processor")]
         self.assertEqual({"@id": PROCESSOR_PROFILE_URI}, processor["dct:conformsTo"])
         self.assertEqual(
-            {"@id": "https://ade.invalid/package/data/processor.py"}, processor["dcat:downloadURL"]
+            {"@id": "https://ade.invalid/run/package/processor.py"}, processor["dcat:downloadURL"]
         )
         # The raw files are no longer distributions of the AI-ready record.
         self.assertFalse(
@@ -178,11 +178,11 @@ class HubContractTests(unittest.TestCase):
         # (as a consumer's download would have them) it is a hub dataset folder.
         self.assertEqual(
             {"processor.py", "dcat-ap-metadata.jsonld"},
-            {path.name for path in (output_dir / "data").iterdir()},
+            {path.name for path in (output_dir / "package").iterdir()},
         )
         folder = self.root / "consumer-local"
         shutil.copytree(retrieved.data_dir, folder)
-        for path in (output_dir / "data").iterdir():
+        for path in (output_dir / "package").iterdir():
             shutil.copy2(path, folder / path.name)
 
         ds = Dataset.from_directory(folder)
@@ -210,15 +210,15 @@ class HubContractTests(unittest.TestCase):
         # Publishing = uploading the run's files and replacing the placeholders.
         base = f"{self.base}/ai-ready/"
         hosted = self.remote / "ai-ready"
-        for relative in ("data/processor.py", "data/dcat-ap-metadata.jsonld", "provenance.jsonld"):
+        for relative in ("package/processor.py", "package/dcat-ap-metadata.jsonld", "provenance.jsonld"):
             target = hosted / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             text = (output_dir / relative).read_text()
-            text = text.replace("https://ade.invalid/package/", base)
+            text = text.replace("https://ade.invalid/run/", base)
             text = text.replace("https://ade.invalid/dataset", base + "dataset")
             target.write_text(text)
 
-        ds = Dataset.from_url(f"{base}data/dcat-ap-metadata.jsonld")
+        ds = Dataset.from_url(f"{base}package/dcat-ap-metadata.jsonld")
         self.assertEqual("Pump: Sensor/Data (AI-ready)", ds.title)
         self.assertEqual(["https://piveau.io/set/data/pump-sensor-data"], ds._meta.derived_from)
         package = ds.download(data_dir=self.root / "consumer", verbose=False)

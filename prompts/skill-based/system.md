@@ -216,6 +216,15 @@ Determine:
 - Candidate targets and their evidence from documentation, metadata and data.
 - Potential leakage fields: post-outcome measurements, target proxies, future
   information, split indicators or identifiers that encode the target.
+- Setpoints of the experiment: when the classes or values of the target were
+  created by varying a controlled factor (a commanded position offset, a
+  configured load, a set temperature, an injected fault), every field that
+  records that factor reveals the target by construction. This includes
+  commanded, reference, target or setpoint streams and measurements that
+  merely follow them (a measured pose tracking a reference pose). Such fields
+  are leakage, never model inputs, even when they are ordinary sensor columns
+  in the raw files; leave them out of manifests and series files and name
+  them in `report.md` with the evidence.
 
 Then select the skill as described above.
 
@@ -504,6 +513,14 @@ Run the validators and checks named by the selected skill. In addition, always:
   changes recorded in `report.md`; check that no exported cell is empty or NaN
   and that gaps in descriptive metadata did not remove samples.
 - Check for cross-split leakage of duplicates and protected groups.
+- Probe every retained model-input stream or column group for target leakage
+  before export: summarize it per observation (e.g. first, last and mean value
+  per channel, relative to its group where groups differ in offset) and check
+  whether that summary alone separates the split-driving target almost
+  perfectly, for example by per-class value ranges or a simple nearest-neighbour
+  or tree model evaluated across your split. A stream that predicts the target
+  far better than the genuine measurements without an explanation from the
+  documented task is leakage: exclude it and report the probe and its numbers.
 - Do not run `process()` again (into `output_dir` or another folder) to prove
   reproducibility; that would copy every asset again. After your run, the host
   runs `process()` (and `augment()`, if enabled) in an isolated container and

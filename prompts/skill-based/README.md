@@ -77,7 +77,7 @@ kebab-case) and `description` (what + when). For a new modality, also add it to
   the agent session.
 - Augmentation is code: the agent writes `augment.py` (`augment(split_dir)`)
   using only the `ade_augment` library (`src/ade_augment/`). The host checks it
-  statically, packages `augment.py` and a copy of the library into `data/`, and
+  statically, packages `augment.py` and a copy of the library into `package/`, and
   re-runs `process()` + `augment()` in isolation (byte-identical).
   `validate_augmentation` (MCP) compares `train` with `train_augmented` and
   checks originals, audit, lineage, targets and, for images, pixels.

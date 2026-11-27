@@ -97,7 +97,13 @@ blank images, zero series or copies from other observations.
     clocks) get one series file each; `series_file_name` then holds an ordered
     list with a documented order.
   - Leave columns that leak the target out of the series file, exactly as you
-    would leave them out of a manifest.
+    would leave them out of a manifest. In experiments where the target is a
+    controlled factor (e.g. an insertion position error that was commanded),
+    the reference/commanded streams and the measured streams that track them
+    (poses following a reference pose) record that factor and are leakage;
+    keep only genuine response measurements (e.g. force/torque, images).
+    Run the leakage probe of the system prompt (*Validate*) on every stream
+    and report which streams were excluded and why.
   - `parse()` returns the observation table with the series loaded (for example
     as one DataFrame per observation) or as references to its source files;
     `process()` writes each series file in the manifest's format

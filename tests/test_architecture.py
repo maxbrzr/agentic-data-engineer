@@ -71,7 +71,7 @@ class FakeHarness:
 
     def run(self, request, model):
         self.calls.append((request, model))
-        self.saw_data_copy = (request.output_dir / "data").exists()
+        self.saw_data_copy = (request.output_dir / "package").exists()
         artifact = request.output_dir / "processor.py"
         artifact.write_text(
             "def process(data_dir, output_dir):\n    pass\n", encoding="utf-8"
@@ -449,21 +449,21 @@ class PipelineArchitectureTests(unittest.TestCase):
             harness_node = nodes["https://ade.invalid/dataset#harness"]
             self.assertEqual(("fake", "fake-run"), (harness_node["foaf:name"], harness_node["hammerhai:runId"]))
             self.assertEqual("provider-a/model-a", nodes["https://ade.invalid/dataset#model"]["foaf:name"])
-            train_node = nodes["https://ade.invalid/package/train.csv"]
+            train_node = nodes["https://ade.invalid/run/train.csv"]
             self.assertEqual({"@id": "https://ade.invalid/dataset#model"}, train_node["prov:wasAttributedTo"])
             self.assertEqual(
                 hashlib.sha256((request.output_dir / "train.csv").read_bytes()).hexdigest(),
                 train_node["spdx:checksum"]["spdx:checksumValue"]["@value"],
             )
-            croissant_node = nodes["https://ade.invalid/package/croissant.json"]
+            croissant_node = nodes["https://ade.invalid/run/croissant.json"]
             self.assertEqual("metadata_generator", croissant_node["hammerhai:producer"])
             self.assertEqual(
                 "fake-metadata", nodes["https://ade.invalid/dataset#metadata-generator"]["foaf:name"]
             )
-            self.assertIn("https://ade.invalid/package/data/processor.py", nodes)
+            self.assertIn("https://ade.invalid/run/package/processor.py", nodes)
             self.assertFalse(harness.saw_data_copy)
             # The raw data is recorded in place, not copied into the package.
-            self.assertFalse((request.output_dir / "data" / "raw.csv").exists())
+            self.assertFalse((request.output_dir / "package" / "raw.csv").exists())
             self.assertFalse((request.output_dir / "source_files.json").exists())
             raw = request.dataset.data_dir / "raw.csv"
             raw_node = nodes["https://ade.invalid/dataset#source/raw.csv"]
@@ -480,10 +480,10 @@ class PipelineArchitectureTests(unittest.TestCase):
             self.assertIsNone(raw_data["sources_manifest"])
             self.assertEqual(["raw.csv"], raw_data["unrecorded"])
             package = activity_detail(provenance, "dataset_package")
-            self.assertEqual("data/processor.py", package["processor"]["path"])
+            self.assertEqual("package/processor.py", package["processor"]["path"])
             self.assertEqual(
                 (request.output_dir / "processor.py").read_bytes(),
-                (request.output_dir / "data" / "processor.py").read_bytes(),
+                (request.output_dir / "package" / "processor.py").read_bytes(),
             )
             self.assertEqual(
                 {
@@ -496,7 +496,7 @@ class PipelineArchitectureTests(unittest.TestCase):
             )
             # Record of the AI-ready dataset: its own node, the raw one only by URI.
             record = json.loads(
-                (request.output_dir / "data" / "dcat-ap-metadata.jsonld").read_text(encoding="utf-8")
+                (request.output_dir / "package" / "dcat-ap-metadata.jsonld").read_text(encoding="utf-8")
             )
             graph = {node["@id"]: node for node in record["@graph"]}
             dataset_node = graph["https://ade.invalid/dataset"]
@@ -509,7 +509,7 @@ class PipelineArchitectureTests(unittest.TestCase):
             self.assertEqual([{"@id": processor_node["@id"]}], dataset_node["dct:relation"])
             self.assertEqual("rdfs:Resource", processor_node["@type"])
             self.assertEqual(
-                {"@id": "https://ade.invalid/package/data/processor.py"}, processor_node["dcat:downloadURL"]
+                {"@id": "https://ade.invalid/run/package/processor.py"}, processor_node["dcat:downloadURL"]
             )
             self.assertEqual(
                 {"@id": "https://data.hammerhai.eu/vocab/Processor"}, processor_node["dct:conformsTo"]
@@ -623,7 +623,7 @@ class PipelineArchitectureTests(unittest.TestCase):
             provenance = json.loads(result.provenance_path.read_text(encoding="utf-8"))
             package = activity_detail(provenance, "dataset_package")
             self.assertEqual(2, package["processor_check"]["assets_reproduced"])
-            data = result.provenance_path.parent / "data"
+            data = result.provenance_path.parent / "package"
             self.assertTrue((data / "augment.py").is_file())
             self.assertTrue((data / "ade_augment" / "__init__.py").is_file())
             self.assertFalse(list((data / "ade_augment").rglob("__pycache__")))
@@ -634,11 +634,11 @@ class PipelineArchitectureTests(unittest.TestCase):
             )
             dataset = next(n for n in record["@graph"] if n["@id"] == "https://ade.invalid/dataset")
             self.assertIn({"@id": "https://ade.invalid/dataset#augmenter"}, dataset["dct:relation"])
-            self.assertEqual("data/augment.py", package["augmenter"]["path"])
-            self.assertIn("data/ade_augment/_core.py", package["augmentation_library"]["files"])
+            self.assertEqual("package/augment.py", package["augmenter"]["path"])
+            self.assertIn("package/ade_augment/_core.py", package["augmentation_library"]["files"])
             nodes = nodes_by_id(provenance)
-            for name in ("augment.py", "train_augmented.csv", "augmentation.csv", "data/augment.py"):
-                self.assertIn(f"https://ade.invalid/package/{name}", nodes)
+            for name in ("augment.py", "train_augmented.csv", "augmentation.csv", "package/augment.py"):
+                self.assertIn(f"https://ade.invalid/run/{name}", nodes)
             self.assertTrue(activity_detail(provenance, "options")["data_augmentation"])
 
     def test_augment_script_outside_the_library_is_rejected(self):

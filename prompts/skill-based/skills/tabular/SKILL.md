@@ -70,6 +70,10 @@ inside each series file.
   only within each device, is not acceptable when devices were recorded together.
   The final measurement columns must distinguish the selected devices and
   sensors; device identity must not remain the row axis of the joint observation.
+- Streams that record a controlled factor of the experiment (commanded,
+  reference or setpoint channels, and measurements that only track them) are
+  leakage when that factor defines the target; exclude them as described in the
+  system prompt (*Explore*, *Validate*), even if they were recorded jointly.
 - Select a consistent set of jointly recorded devices/sensors and overlapping
   periods with usable coverage. Missing devices for some subjects or recordings
   justify excluding those subjects, recordings, devices or periods, even if this

@@ -26,7 +26,7 @@ from ..contracts import (
     MetadataGenerationResult,
     RetrievedDataset,
 )
-from ..publication import DATASET_URI, ai_ready_description, ai_ready_title, package_url
+from ..publication import DATASET_URI, ai_ready_description, ai_ready_title, published_url
 from .validation import test_croissant_all
 
 BakerFactory = Callable[..., Any]
@@ -264,7 +264,7 @@ def publish_urls(document: dict) -> None:
     for item in document.get("distribution", []):
         url = item.get("contentUrl")
         if isinstance(url, str) and url and "://" not in url:
-            item["contentUrl"] = package_url(url)
+            item["contentUrl"] = published_url(url)
 
 
 class CroissantBakerMetadataGenerator:

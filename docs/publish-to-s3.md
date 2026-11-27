@@ -10,7 +10,7 @@ Every URL that depends on hosting is a placeholder
 
 | Placeholder | Stands for | Used in |
 | --- | --- | --- |
-| `https://ade.invalid/package/<run-relative path>` | the published file | `data/dcat-ap-metadata.jsonld`, `croissant.json`, `provenance.jsonld` |
+| `https://ade.invalid/run/<run-relative path>` | the published file | `package/dcat-ap-metadata.jsonld`, `croissant.json`, `provenance.jsonld` |
 | `https://ade.invalid/dataset` (and `…#fragment`) | the dataset URI the catalog assigns | the same three files |
 
 `.invalid` never resolves, so the files validate as they are and nothing can
@@ -21,8 +21,8 @@ point at a real host by mistake.
 `uv run ade publish <run-dir> --base-url https://<bucket>.s3.<region>.amazonaws.com/<prefix>/ [--dataset-uri <uri>]`
 
 1. Choose the S3 layout: `<prefix>/<dataset-key>/<run-id>/` + run-relative
-   paths (`data/processor.py`, `croissant.json`, `train.csv`, `train/images/…`).
-2. Replace `https://ade.invalid/package/` with the base URL and
+   paths (`package/processor.py`, `croissant.json`, `train.csv`, `train/images/…`).
+2. Replace `https://ade.invalid/run/` with the base URL and
    `https://ade.invalid/dataset` with the dataset URI in exactly the three
    metadata files; refuse to finish while any `ade.invalid` is left.
 3. Add the final SHA-256 of the rewritten `croissant.json` and

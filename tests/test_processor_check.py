@@ -43,7 +43,7 @@ class DockerProcessorCheckerTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.package = self.root / "run" / "data"
+        self.package = self.root / "run" / "package"
         self.package.mkdir(parents=True)
         (self.package / "raw.csv").write_text("a\n")
         (self.package / "processor.py").write_text(PROCESSOR)
@@ -168,7 +168,7 @@ class DockerAugmentIntegrationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             run = Path(temporary) / "run"
-            package = run / "data"
+            package = run / "package"
             (package / "raw").mkdir(parents=True)
             rng = np.random.default_rng(1)
             for name in ("a1", "a2", "b1"):
@@ -236,7 +236,7 @@ class DockerTabularAugmentIntegrationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             run = Path(temporary) / "run"
-            package = run / "data"
+            package = run / "package"
             package.mkdir(parents=True)
             rng = np.random.default_rng(4)
             pd.DataFrame({
@@ -318,7 +318,7 @@ class DockerAudioAugmentIntegrationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             run = Path(temporary) / "run"
-            package = run / "data"
+            package = run / "package"
             (package / "raw").mkdir(parents=True)
             rng = np.random.default_rng(7)
             for name in ("a1", "a2", "b1", "b2"):

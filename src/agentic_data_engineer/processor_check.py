@@ -19,7 +19,7 @@ class DockerProcessorChecker:
     """
     Re-run processor.py (and augment.py) in a one-shot container, as dcat-ap-hub would.
 
-    The run's ``data/`` package holds only the new files (record, processor.py,
+    The run's ``package/`` folder holds only the new files (record, processor.py,
     augment.py, ade_augment/); the raw files stay where they were downloaded.
     For the check, both are combined into one dataset folder of hard links (no
     copy, falling back to copies across file systems), mounted read-only at

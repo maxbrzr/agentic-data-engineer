@@ -31,11 +31,13 @@ from .publication import (
     DATASET_URI,
     dataset_part,
     file_sha256,
-    package_url,
+    published_url,
     sha256_checksum,
 )
 
 PROVENANCE_NAME = "provenance.jsonld"
+# The publishable package inside a run folder (record, processor.py …).
+PACKAGE_DIR_NAME = "package"
 
 
 def json_literal(value: Any) -> dict:
@@ -139,7 +141,7 @@ def build_provenance(
         if not path.is_file():
             continue
         graph.append({
-            "@id": package_url(relative),
+            "@id": published_url(relative),
             "@type": "prov:Entity",
             "dct:title": relative,
             "spdx:checksum": sha256_checksum(file_sha256(path)),
@@ -203,7 +205,7 @@ def run_files(output_dir: Path, deliverables: Sequence[str], *, logs: Sequence[s
         for path in sorted((output_dir / split).rglob("*")) if (output_dir / split).is_dir() else []:
             if path.is_file():
                 files[path.relative_to(output_dir).as_posix()] = "agent"
-    package = output_dir / "data"
+    package = output_dir / PACKAGE_DIR_NAME
     for path in sorted(package.rglob("*")) if package.is_dir() else []:
         if path.is_file():
             files[path.relative_to(output_dir).as_posix()] = "host"

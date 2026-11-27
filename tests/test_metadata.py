@@ -95,7 +95,7 @@ class CroissantBakerMetadataGeneratorTests(unittest.TestCase):
             # Placeholders, replaced at upload; the file validated with local paths.
             self.assertEqual("https://ade.invalid/dataset", generated["url"])
             urls = {d["name"]: d.get("contentUrl") for d in generated["distribution"]}
-            self.assertEqual("https://ade.invalid/package/train.csv", urls["train.csv"])
+            self.assertEqual("https://ade.invalid/run/train.csv", urls["train.csv"])
             [file_set] = [d for d in generated["distribution"] if d["@type"] == "cr:FileSet"]
             self.assertEqual(
                 {"name": "train/images", "includes": "train/images/*.png", "encodingFormat": "image/png"},

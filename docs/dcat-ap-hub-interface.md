@@ -11,14 +11,14 @@ state of dcat-ap-hub (checked against the local checkout `../dcat-ap-hub`).
 
 ## 1. The dataset package
 
-After a successful run, ADE writes `output/<key>/runs/<run>/data/`. It holds
+After a successful run, ADE writes `output/<key>/runs/<run>/package/`. It holds
 **only the new files**; the raw files are not copied. The record describes the
 AI-ready dataset only and references the raw dataset by URI
 (`prov:wasDerivedFrom` and `dct:source`); the raw files are the raw record's
 distributions, not this record's (§6):
 
 ```text
-data/
+package/
 ├── dcat-ap-metadata.jsonld                  # record of the AI-ready dataset
 ├── processor.py                             # required: process(data_dir, output_dir)
 ├── augment.py                               # optional: augment(split_dir)
@@ -26,9 +26,9 @@ data/
 ```
 
 The run folder is published as a whole (S3, see `docs/publish-to-s3.md`):
-`data/`, `croissant.json`, `provenance.jsonld`, `report.md` and, if hosted, the
+`package/`, `croissant.json`, `provenance.jsonld`, `report.md` and, if hosted, the
 exports. Every URL in the metadata is a placeholder below
-`https://ade.invalid/package/` (files) or `https://ade.invalid/dataset`
+`https://ade.invalid/run/` + run-relative path (files) or `https://ade.invalid/dataset`
 (the dataset URI); the upload replaces them.
 
 - **hub: gap** — **follow `prov:wasDerivedFrom` to download the raw data.**
