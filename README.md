@@ -90,7 +90,7 @@ dataset → dcat-ap-hub download → metadata preflight
   - OpenCode runs a server container that starts with the run and is removed when the run ends;
   - generated code never runs on the host.
 - **Validation tools:** the agent calls the MCP server's tools while it works
-  (`check_split_manifests`, `validate_tabular|image|audio`,
+  (`check_split_manifests`, `validate_tabular|image|audio|series`,
   `validate_augmentation`). OpenCode sees them as `ade-tools_<tool>`, Pi as
   `mcp__ade_tools__<tool>`.
 - **Host checks:** the agent lists its validator calls in `validation.json`.

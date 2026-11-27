@@ -257,6 +257,39 @@ def register_tools(mcp: MCPServer) -> None:
         return {"ok": True, "problems": []}
 
     @mcp.tool()
+    def validate_series(
+        run_dir: str,
+        time_col: str,
+        file_column: str = "series_file_name",
+        exclude_from_numeric: list[str] | None = None,
+        min_length: int = 2,
+    ) -> dict:
+        """Check per-observation time-series files referenced by the manifests.
+
+        For manifests with one row per observation whose time series live in
+        <split>/series/ (multimodal skill). file_column holds one path or an
+        ordered list of paths (one per stream) per row. Checks safe paths in
+        the manifest format, one row per file, exact directory coverage,
+        readable files with at least min_length rows, identical columns per
+        stream across files, a strictly increasing time_col, numeric and finite
+        channels (except exclude_from_numeric), no empty cells, and no
+        byte-identical series files within or across splits. Returns ok,
+        problems (the first failure) and, on success, file counts, columns and
+        the min/median/max series length. Values are not compared with the
+        source data; check that yourself.
+        """
+        root = _resolve_run_dir(run_dir)
+        _find_split_files(root)
+        try:
+            summary = validation.test_series_validation(
+                root, time_col, file_column=file_column,
+                exclude_from_numeric=exclude_from_numeric, min_length=min_length,
+            )
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            return {"ok": False, "problems": [str(exc)]}
+        return {"ok": True, "problems": [], **summary}
+
+    @mcp.tool()
     def validate_augmentation(
         run_dir: str,
         modality: str,

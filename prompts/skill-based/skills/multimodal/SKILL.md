@@ -186,12 +186,17 @@ multimodal observations.
   the `tabular` skill; pass the `<modality>_file_name` reference columns in
   `exclude_from_numeric`, the observation ID as a key column and, when several
   observations share a recording or group, that group as a group column.
-- For `series_file_name` there is no validator tool yet. Check in memory: one
-  readable series file per reference inside the matching `<split>/series/`
-  directory, every series file referenced, identical columns and column order
-  across all series files, a strictly increasing time column per file, no empty
-  or non-finite cells, and values equal to the source streams. Report the
-  minimum, median and maximum series length.
+- For `series_file_name`, call the MCP tool `validate_series` (Pi:
+  `mcp__ade_tools__validate_series`; OpenCode: `ade-tools_validate_series`) with
+  `run_dir=output_dir` and `time_col` set to the series files' time column;
+  pass non-channel columns of the series files in `exclude_from_numeric`. It
+  checks paths below `<split>/series/`, one file per observation, exact
+  directory coverage, identical columns per stream, a strictly increasing time
+  column, numeric finite channels, no empty cells and no byte-identical files
+  within or across splits, and returns the file counts, the columns and the
+  minimum, median and maximum series length; put these in `report.md`. It does
+  not compare values with the sources: verify in memory that each series file
+  holds exactly the source values of its observation.
 - Verify that every observation has every included modality, that all
   modalities of an observation sit in the same split, and that the links between
   modalities match the source keys.

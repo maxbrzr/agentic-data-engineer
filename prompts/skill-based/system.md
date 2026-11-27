@@ -534,11 +534,13 @@ the exact arguments that passed, and the selected modality:
 
 - `modality`: `tabular`, `image`, `audio`, `document` or `multimodal`.
 - `tool`: one of `check_split_manifests`, `validate_tabular`,
-  `validate_image`, `validate_audio`, `validate_augmentation`, without the
+  `validate_image`, `validate_audio`, `validate_series`,
+  `validate_augmentation`, without the
   harness prefix (`ade-tools_` in OpenCode, `mcp__ade_tools__` in Pi). Leave out `run_dir`; the host fills it in.
 - Required: the modality's validator (`validate_tabular`, `validate_image` or
   `validate_audio`; for `multimodal` the validator of every included modality),
-  and `validate_augmentation` when augmentation is enabled.
+  `validate_series` when the manifests have a `series_file_name` column, and
+  `validate_augmentation` when augmentation is enabled.
 
 After you report completion, the host runs these calls again, plus
 `check_split_manifests`, the `augment.py` check and the isolated

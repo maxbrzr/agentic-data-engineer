@@ -15,6 +15,7 @@ the host), adds the checks that always apply, and returns the problems so the
 pipeline can hand them back to the agent.
 """
 
+import csv
 import json
 import urllib.error
 import urllib.request
@@ -31,8 +32,10 @@ ALLOWED_TOOLS = (
     "validate_tabular",
     "validate_image",
     "validate_audio",
+    "validate_series",
     "validate_augmentation",
 )
+SERIES_COLUMN = "series_file_name"
 DEFAULT_MCP_URL = "http://127.0.0.1:8765/mcp"
 
 
@@ -63,28 +66,16 @@ class McpCheckRunner:
         except (OSError, urllib.error.URLError):
             return False
 
+    def tool_names(self) -> set[str]:
+        """Names of the tools the server offers (``tools/list``); raise ``CheckError`` on errors."""
+        message = self._rpc("tools/list", {})
+        if "error" in message:
+            raise CheckError(f"tools/list: {message['error'].get('message', message['error'])}")
+        return {tool.get("name") for tool in message.get("result", {}).get("tools", []) if isinstance(tool, dict)}
+
     def call(self, tool: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         """Call one MCP tool and return its structured result; raise ``CheckError`` on errors."""
-        self._next_id += 1
-        payload = {
-            "jsonrpc": "2.0",
-            "id": self._next_id,
-            "method": "tools/call",
-            "params": {"name": tool, "arguments": dict(arguments)},
-        }
-        request = urllib.request.Request(
-            self.url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
-            method="POST",
-        )
-        try:
-            with self._open(request, timeout=self._timeout) as response:
-                body = response.read().decode("utf-8")
-                content_type = response.headers.get("Content-Type", "")
-        except (OSError, urllib.error.URLError) as exc:
-            raise CheckError(f"MCP server unreachable at {self.url}: {exc}") from exc
-        message = _parse_rpc(body, content_type)
+        message = self._rpc("tools/call", {"name": tool, "arguments": dict(arguments)})
         if "error" in message:
             raise CheckError(f"{tool}: {message['error'].get('message', message['error'])}")
         result = message.get("result", {})
@@ -98,6 +89,29 @@ class McpCheckRunner:
         except json.JSONDecodeError as exc:
             raise CheckError(f"{tool} returned no JSON result: {text[:200]}") from exc
         return value if isinstance(value, dict) else {"result": value}
+
+    def _rpc(self, method: str, params: Mapping[str, Any]) -> dict:
+        """Send one JSON-RPC request and return the decoded response message."""
+        self._next_id += 1
+        payload = {
+            "jsonrpc": "2.0",
+            "id": self._next_id,
+            "method": method,
+            "params": dict(params),
+        }
+        request = urllib.request.Request(
+            self.url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+            method="POST",
+        )
+        try:
+            with self._open(request, timeout=self._timeout) as response:
+                body = response.read().decode("utf-8")
+                content_type = response.headers.get("Content-Type", "")
+        except (OSError, urllib.error.URLError) as exc:
+            raise CheckError(f"MCP server unreachable at {self.url}: {exc}") from exc
+        return _parse_rpc(body, content_type)
 
 
 def _parse_rpc(body: str, content_type: str) -> dict:
@@ -172,7 +186,10 @@ def run_host_checks(
         problems.append(
             f"{VALIDATION_PLAN_NAME}: a multimodal run must declare the validator of every included modality."
         )
-    for tool in required_tools(plan, augmentation=augmentation):
+    required = required_tools(plan, augmentation=augmentation)
+    if SERIES_COLUMN in _manifest_columns(output_dir):
+        required.append("validate_series")
+    for tool in required:
         if tool not in names:
             problems.append(f"{VALIDATION_PLAN_NAME} does not declare the required {tool} call.")
     calls = [{"tool": "check_split_manifests", "arguments": {}}]
@@ -194,3 +211,19 @@ def run_host_checks(
             detail = "; ".join(map(str, record["problems"])) or "failed without details"
             problems.append(f"{call['tool']}: {detail}")
     return problems, records
+
+
+def _manifest_columns(output_dir: Path) -> list[str]:
+    """Column names of ``train.csv`` or ``train.parquet`` (empty when neither is readable)."""
+    csv_path, parquet_path = output_dir / "train.csv", output_dir / "train.parquet"
+    try:
+        if csv_path.is_file():
+            with csv_path.open(encoding="utf-8", newline="") as stream:
+                return next(csv.reader(stream), [])
+        if parquet_path.is_file():
+            import pyarrow.parquet as pq
+
+            return list(pq.read_schema(parquet_path).names)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return []
+    return []

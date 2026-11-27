@@ -25,8 +25,8 @@ from .agent.models import (
     resolve_model_config,
 )
 from .config import PipelineConfig
-from .contracts import OUTPUT_FORMATS, DatasetSpec
-from .host_checks import DEFAULT_MCP_URL, McpCheckRunner
+from .contracts import OUTPUT_FORMATS, CheckError, DatasetSpec
+from .host_checks import ALLOWED_TOOLS, DEFAULT_MCP_URL, McpCheckRunner
 from .metadata import CroissantBakerMetadataGenerator
 from .pipeline import DataEngineeringPipeline
 from .processor_check import DockerProcessorChecker
@@ -280,12 +280,27 @@ def ensure_mcp_server(workspace_root: Path, runner: McpCheckRunner, *, starter=s
     the end. A server that was already running is left alone.
     """
     if runner.available():
+        _require_current_tools(runner)
         return False
     print("Starting the MCP validation server (./scripts/mcp start)...", flush=True)
     starter([str(workspace_root / "scripts" / "mcp"), "start"], cwd=workspace_root, check=True)
     if not runner.available():
         raise RuntimeError(f"MCP validation server is still not reachable at {runner.url}.")
     return True
+
+
+def _require_current_tools(runner: McpCheckRunner) -> None:
+    """Fail early when an already running server is older than the tools the host replays."""
+    try:
+        offered = runner.tool_names()
+    except CheckError as exc:
+        raise RuntimeError(f"MCP validation server at {runner.url} did not list its tools: {exc}") from exc
+    missing = sorted(set(ALLOWED_TOOLS) - offered)
+    if missing:
+        raise RuntimeError(
+            f"The running MCP validation server lacks {', '.join(missing)}; it was "
+            "started from an older version. Restart it: ./scripts/mcp stop && ./scripts/mcp start"
+        )
 
 
 def stop_mcp_server(workspace_root: Path, *, stopper=subprocess.run) -> None:

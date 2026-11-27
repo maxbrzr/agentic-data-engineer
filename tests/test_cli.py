@@ -38,6 +38,7 @@ class CliTests(unittest.TestCase):
         with (
             mock.patch.object(cli, "DataEngineeringPipeline", FakePipeline),
             mock.patch.object(cli.McpCheckRunner, "available", return_value=True),
+            mock.patch.object(cli.McpCheckRunner, "tool_names", return_value=set(cli.ALLOWED_TOOLS)),
             mock.patch.object(cli, "stop_mcp_server"),
             mock.patch(
                 "agentic_data_engineer.agent.opencode_sandbox.OpencodeSandboxManager",
@@ -81,8 +82,16 @@ class CliTests(unittest.TestCase):
         self.assertTrue(started)
         self.assertEqual([["/ws/scripts/mcp", "start"]], calls)
         runner.available.side_effect = [True]
+        runner.tool_names.return_value = set(cli.ALLOWED_TOOLS)
         self.assertFalse(cli.ensure_mcp_server(Path("/ws"), runner, starter=lambda cmd, **kw: calls.append(cmd)))
         self.assertEqual(1, len(calls))
+
+    def test_running_server_without_current_tools_is_rejected(self):
+        runner = mock.MagicMock(url="http://x/mcp")
+        runner.available.return_value = True
+        runner.tool_names.return_value = set(cli.ALLOWED_TOOLS) - {"validate_series"}
+        with self.assertRaisesRegex(RuntimeError, "lacks validate_series.*scripts/mcp stop"):
+            cli.ensure_mcp_server(Path("/ws"), runner, starter=lambda cmd, **kw: None)
 
     def test_positional_datasets_and_urls(self):
         parser = cli.build_parser()

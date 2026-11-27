@@ -539,9 +539,14 @@ def test_image_manifests(
 
 
 def _resolve_image_path(
-    output_dir: Path, file_name: object, split_name: str, *, folder: str = "images"
+    output_dir: Path,
+    file_name: object,
+    split_name: str,
+    *,
+    folder: str = "images",
+    kind: str = "image",
 ) -> Path:
-    """Resolve a safe split-relative image path inside the output directory."""
+    """Resolve a safe split-relative path below ``<split>/<folder>/`` inside the output directory."""
     if not isinstance(file_name, str) or not file_name.strip():
         raise ValueError(f"{split_name} contains an empty or non-string file_name.")
     if "\\" in file_name:
@@ -565,13 +570,13 @@ def _resolve_image_path(
     try:
         resolved = path.resolve(strict=True)
     except FileNotFoundError as exc:
-        raise ValueError(f"Referenced image does not exist: {file_name!r}.") from exc
+        raise ValueError(f"Referenced {kind} does not exist: {file_name!r}.") from exc
 
     resolved_output = output_dir.resolve()
     if resolved_output not in resolved.parents:
-        raise ValueError(f"Referenced image escapes output_dir: {file_name!r}.")
+        raise ValueError(f"Referenced {kind} escapes output_dir: {file_name!r}.")
     if not resolved.is_file():
-        raise ValueError(f"Referenced image is not a file: {file_name!r}.")
+        raise ValueError(f"Referenced {kind} is not a file: {file_name!r}.")
     return resolved
 
 def test_image_files(
@@ -1217,6 +1222,175 @@ def test_augmentation_targets(
                         f"Target {column!r} differs between variant {variant!r} "
                         f"and parent {parent!r}."
                     )
+
+
+# Time-series files (one or more per observation, multimodal skill)
+
+SERIES_FOLDER = "series"
+SERIES_SUFFIXES = {".csv": "csv", ".parquet": "parquet"}
+
+
+def _series_references(
+    manifest_df: pd.DataFrame, split_name: str, file_column: str
+) -> list[list[str]]:
+    """Per manifest row, the ordered list of series paths (a scalar becomes a one-item list)."""
+    _require_dataframe(manifest_df, f"{split_name} manifest")
+    _require_columns(manifest_df, [file_column], dataframe_name=f"{split_name} manifest")
+    references = []
+    for row_index, value in manifest_df[file_column].items():
+        if isinstance(value, str) and not value.lstrip().startswith("["):
+            items = [value]
+        else:
+            items = _cell_list(value, split_name, row_index, file_column)
+        if not items:
+            raise ValueError(f"{split_name} row {row_index} has no series file in {file_column!r}.")
+        references.append([str(item) for item in items])
+    lengths = {len(items) for items in references}
+    if len(lengths) > 1:
+        raise ValueError(
+            f"{split_name} rows reference different numbers of series files in "
+            f"{file_column!r}: {sorted(lengths)}; every observation needs the same streams."
+        )
+    return references
+
+
+def _read_series(path: Path, file_name: str) -> pd.DataFrame:
+    """Read one series file; only truly empty CSV fields count as missing."""
+    try:
+        if path.suffix == ".parquet":
+            return pd.read_parquet(path)
+        return pd.read_csv(path, keep_default_na=False, na_values=[""])
+    except Exception as exc:  # any parser error is a validation failure
+        raise ValueError(f"Unreadable series file {file_name!r}: {exc}") from exc
+
+
+def _require_increasing_time(frame: pd.DataFrame, time_col: str, file_name: str) -> None:
+    """Require a strictly increasing numeric or datetime time column."""
+    values = frame[time_col]
+    if not is_numeric_dtype(values) or is_bool_dtype(values):
+        try:
+            values = pd.to_datetime(values, format="mixed")
+        except (ValueError, TypeError) as exc:
+            raise ValueError(
+                f"Series file {file_name!r}: time column {time_col!r} is neither "
+                "numeric nor parseable as datetimes."
+            ) from exc
+    if not values.is_monotonic_increasing or values.duplicated().any():
+        raise ValueError(
+            f"Series file {file_name!r}: time column {time_col!r} is not strictly increasing."
+        )
+
+
+def test_series_validation(
+    output_dir: str | Path,
+    time_col: str,
+    *,
+    file_column: str = "series_file_name",
+    exclude_from_numeric: Sequence[str] | None = None,
+    min_length: int = 2,
+) -> dict:
+    """Validate per-observation time-series files referenced by the manifests.
+
+    Checks, per split: one reference (or one ordered list, the same length in
+    every row) per observation; safe paths below ``<split>/series/`` in the
+    manifest's format; each file referenced by exactly one row; the series
+    directory holds exactly the referenced files; every file readable with at
+    least ``min_length`` rows, unique column names, the same columns in the
+    same order as every other file at its list position, a strictly increasing
+    ``time_col``, numeric channels (except ``exclude_from_numeric``), no empty
+    or infinite cells; and no byte-identical series files within or across
+    splits. Raises ValueError at the first failure; returns a summary.
+    """
+    root = Path(output_dir)
+    train_path = _split_manifest_path(root, "train")
+    test_path = _split_manifest_path(root, "test")
+    fmt = train_path.suffix.lstrip(".")
+    excluded = set(exclude_from_numeric or ()) | {time_col}
+
+    schemas: dict[int, list[str]] = {}
+    hashes: dict[str, str] = {}
+    lengths: list[int] = []
+    summary: dict = {"format": fmt, "files": {}, "streams": 0}
+    for split_name, manifest_path in (("train", train_path), ("test", test_path)):
+        if not manifest_path.is_file():
+            raise ValueError(f"Missing manifest: {manifest_path.name}.")
+        references = _series_references(_read_manifest(manifest_path), split_name, file_column)
+        summary["streams"] = len(references[0]) if references else 0
+        referenced: set[str] = set()
+        for items in references:
+            for position, file_name in enumerate(items):
+                if file_name in referenced:
+                    raise ValueError(
+                        f"{split_name} references series file {file_name!r} more than once; "
+                        "each observation needs its own series file."
+                    )
+                referenced.add(file_name)
+                path = _resolve_image_path(
+                    root, file_name, split_name, folder=SERIES_FOLDER, kind="series file"
+                )
+                if SERIES_SUFFIXES.get(path.suffix.lower()) != fmt:
+                    raise ValueError(
+                        f"Series file {file_name!r} must use the manifest format (.{fmt})."
+                    )
+                frame = _read_series(path, file_name)
+                if len(frame) < min_length:
+                    raise ValueError(
+                        f"Series file {file_name!r} has {len(frame)} rows; at least {min_length} expected."
+                    )
+                test_unique_columns(frame, f"Series file {file_name!r}")
+                columns = [str(column) for column in frame.columns]
+                expected = schemas.setdefault(position, columns)
+                if columns != expected:
+                    raise ValueError(
+                        f"Series file {file_name!r} has columns {columns}; stream {position} "
+                        f"files must all have {expected} in this order."
+                    )
+                _require_columns(frame, [time_col], dataframe_name=f"Series file {file_name!r}")
+                empty = frame.isna() | frame.map(lambda v: isinstance(v, str) and not v.strip())
+                if empty.to_numpy().any():
+                    column = str(empty.any()[empty.any()].index[0])
+                    raise ValueError(f"Series file {file_name!r} has empty cells in {column!r}.")
+                for column in frame.columns:
+                    if str(column) in excluded:
+                        continue
+                    values = frame[column]
+                    if not is_numeric_dtype(values) or is_bool_dtype(values):
+                        raise ValueError(
+                            f"Series file {file_name!r}: channel {column!r} is not numeric; "
+                            "pass non-channel columns in exclude_from_numeric."
+                        )
+                    if not np.isfinite(values.to_numpy(dtype=float)).all():
+                        raise ValueError(f"Series file {file_name!r}: channel {column!r} has infinite values.")
+                _require_increasing_time(frame, time_col, file_name)
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                if digest in hashes:
+                    raise ValueError(
+                        f"Byte-identical series files {hashes[digest]!r} and {file_name!r}."
+                    )
+                hashes[digest] = file_name
+                lengths.append(len(frame))
+        series_dir = root / split_name / SERIES_FOLDER
+        actual = {
+            path.relative_to(root).as_posix()
+            for path in series_dir.rglob("*")
+            if path.is_file() or path.is_symlink()
+        } if series_dir.is_dir() else set()
+        unexpected = sorted(actual - referenced)
+        if unexpected:
+            raise ValueError(
+                f"{split_name}/{SERIES_FOLDER}/ holds files not referenced by the manifest: "
+                f"{unexpected[:10]}."
+            )
+        summary["files"][split_name] = len(referenced)
+    ordered = sorted(lengths)
+    summary["columns"] = {str(position): columns for position, columns in schemas.items()}
+    summary["length"] = {
+        "min": ordered[0],
+        "median": ordered[len(ordered) // 2],
+        "max": ordered[-1],
+    } if ordered else {}
+    return summary
 
 
 def _split_manifest_path(root: Path, split_name: str) -> Path:

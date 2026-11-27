@@ -18,9 +18,10 @@ back to the agent.
 | `validate_tabular` | `run_dir`, `target_col`, `task_type`, optional `exclude_from_numeric`, key/group/time columns, `require_chronological`, `expected_freq`/`expected_timezone` | Tabular split suite on the exported manifests: every column numeric except `exclude_from_numeric`, and no column with empty cells or infinite values. |
 | `validate_image` | `run_dir`, optional target/list columns, `file_column`, `allow_repeated_files` | Scalar-path image suite: manifests, readable files, coverage, duplicates and the augmentation preview check. |
 | `validate_audio` | `run_dir`, optional target/list columns and `file_column` | Scalar-path waveform suite: manifests, signatures, WAV structure, coverage and duplicates. |
+| `validate_series` | `run_dir`, `time_col`, optional `file_column` (default `series_file_name`), `exclude_from_numeric`, `min_length` | Per-observation time-series files in `<split>/series/` (multimodal): safe paths in the manifest format, one file per row, exact coverage, same columns per stream, strictly increasing time column, numeric finite channels, no empty cells, no duplicate files. Returns file counts, columns and min/median/max length. |
 | `validate_augmentation` | `run_dir`, `modality` (`image`/`audio`/`tabular`), `target_columns`, optional `multi_label_columns`, `file_column` | Checks `augment()`'s output (written by `ade_augment`) against the canonical `train.<fmt>`: originals preserved, audit coverage, lineage hashes, targets and, for images, changed pixels. Returns `ok`, `checked`, `not_checked`, `problems`. |
 
-The three modality tools return `ok` and `problems`; their suites stop at the
+The modality tools (tabular, image, audio, series) return `ok` and `problems`; their suites stop at the
 first failure. Invalid run paths or missing/ambiguous manifests are MCP
 tool errors. Cross-split content checks cannot be disabled through the image or
 audio tools. Their defaults use `image_file_name` and `audio_file_name`.
