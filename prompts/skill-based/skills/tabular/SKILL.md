@@ -192,13 +192,8 @@ splits, identical columns/dtypes, numeric columns, no null/NaN/inf,
 no duplicate observation or protected group across splits, contiguous integer
 classes without unseen test classes and, if requested, no temporal overlap.
 
-Run the complete processor a second time and compare:
-
-```python
-from agentic_data_engineer.parser_validation import test_deterministic_splits
-
-test_deterministic_splits(first_train, first_test, second_train, second_test)
-```
+For determinism, rerun `parse()` and `split()` in memory and compare the
+DataFrames (see *Validate* in the system prompt); do not run `process()` again.
 
 For genuinely time-indexed tasks that require a regular grid, also pass
 `expected_freq`, `expected_timezone` and `time_col` to `validate_tabular`.

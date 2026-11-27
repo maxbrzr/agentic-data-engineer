@@ -226,8 +226,12 @@ class PiHarnessTests(unittest.TestCase):
             root = Path(temp_dir).resolve()
             request = self._request(root)
 
-            def runner(*_args, **_kwargs):
+            def runner(command, **_kwargs):
                 attempts.append(True)
+                # Like docker/pi/runner.py: read the request, then delete it.
+                request_file = Path(command[-1])
+                self.assertTrue(request_file.is_file())
+                request_file.unlink()
                 if len(attempts) == 1:
                     event = {
                         "type": "message_end",

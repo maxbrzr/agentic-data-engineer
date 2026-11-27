@@ -185,7 +185,7 @@ class PiHarness:
                 else self._continuation_prompt(request.agent_output_dir, missing)
             )
             request_path = request.output_dir / f".pi-request-{uuid4().hex}.json"
-            request_path.write_text(
+            request_text = (
                 json.dumps(
                     {
                         "provider_id": model.provider_id,
@@ -197,8 +197,7 @@ class PiHarness:
                         "session_dir": f"{request.agent_output_dir}/.pi-sessions",
                         "continue_session": continuation > 0 or resume_from is not None,
                     }
-                ),
-                encoding="utf-8",
+                )
             )
 
             try:
@@ -206,6 +205,7 @@ class PiHarness:
                     launcher,
                     request,
                     request_path,
+                    request_text,
                     continuation,
                     event_chunks,
                 )
@@ -272,11 +272,19 @@ class PiHarness:
         launcher: Path,
         request: AgentRequest,
         request_path: Path,
+        request_text: str,
         continuation: int,
         event_chunks: list[str],
     ) -> Any:
-        """Run one Pi container turn, retrying transient provider errors with backoff."""
+        """
+        Run one Pi container turn, retrying transient provider errors with backoff.
+
+        The container's runner deletes the request file as soon as it has read
+        it (the agent must not see it), so it is written again before every
+        attempt.
+        """
         for provider_attempt in range(self.settings.max_provider_retries + 1):
+            request_path.write_text(request_text, encoding="utf-8")
             try:
                 command = [
                     str(launcher),

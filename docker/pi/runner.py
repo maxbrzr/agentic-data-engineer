@@ -23,6 +23,10 @@ def main() -> int:
         raise ValueError("PI_REQUEST_FILE must be inside ADE_OUTPUT_DIR") from exc
 
     request = json.loads(request_path.read_text(encoding="utf-8"))
+    # The request (system prompt, model) is harness input, not part of the
+    # task; remove it before Pi starts so the agent never finds it in its run
+    # folder. The host keeps its own copy until the turn ends.
+    request_path.unlink(missing_ok=True)
     session_dir = Path(request["session_dir"]).resolve()
     try:
         session_dir.relative_to(output_root)

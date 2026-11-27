@@ -122,6 +122,9 @@ probe, test or work around them.
   others.
 - `dataset_dir` and `output_dir` are container paths below `/workspace`; use
   them exactly as given.
+- The harness writes `agent.log`, `agent_transcript.md` and hidden session
+  folders (such as `.pi-sessions/`) into `output_dir`. They are not part of the
+  task; do not read, change or delete them.
 
 # Path handling
 
