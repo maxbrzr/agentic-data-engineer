@@ -1,9 +1,9 @@
 # Runtime for checking a generated processor outside the agent: the same
-# Debian Python and packages as the agent images, without the agent or network.
+# Debian Python, ffmpeg and packages as the agent images, without the agent or network.
 FROM debian:trixie-slim
 
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends python3 python3-venv \
+    && apt-get install --yes --no-install-recommends ffmpeg python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
 COPY docker/processor/requirements.txt /opt/processor-runtime/requirements.txt

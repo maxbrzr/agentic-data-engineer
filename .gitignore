@@ -16,9 +16,6 @@ __pycache__/
 .env.*
 !.env.example
 
-# Local opencode run logs/reports
-output/opencode_*
-
 API-GWDG.md
 DEMO.md
 upload-sheets

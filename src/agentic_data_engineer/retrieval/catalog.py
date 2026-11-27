@@ -1,3 +1,5 @@
+"""The configured example datasets and URL-derived dataset specs."""
+
 import hashlib
 import os
 import re
@@ -87,6 +89,52 @@ _EXAMPLE_DATASETS = {
     key: DatasetSpec(key=key, title=title, url=f"{CATALOG_URL}/{path}")
     for key, (title, path) in _EXAMPLE_PATHS.items()
 }
+
+# Non-tabular and multimodal examples from the Multimodal branch. Their DCAT-AP
+# records ship with the package (retrieval/metadata/*.jsonld) because the
+# catalog pages do not (yet) expose usable distributions; dcat-ap-hub downloads
+# them into data/<key>/ on the first run.
+_MULTIMODAL_EXAMPLES = (
+    DatasetSpec(
+        key="copper-rings-insertion-attempts",
+        title="Copper Rings Insertion Attempts Dataset",
+        url="https://data.hammerhai.eu/de/dataset/10-5281-zenodo-6364950",
+        metadata_resource="metadata/copper-rings-insertion-attempts.jsonld",
+    ),
+    DatasetSpec(
+        key="vale-semantic-terrain-segmentation",
+        title="Vale - Semantic Terrain Segmentation",
+        url="https://data.hammerhai.eu/de/dataset/452430",
+        metadata_resource="metadata/image-segmentation.jsonld",
+    ),
+    DatasetSpec(
+        key="printed-paper-scratches",
+        title=(
+            "Machine Learning based scratches on printed paper detection, "
+            "in high-speed printing systems [Dataset]"
+        ),
+        url="https://data.sdil.de/en/dataset/10-5281-zenodo-6021701",
+    ),
+    DatasetSpec(
+        key="bearing",
+        title="DCASE 2022 Task 2 Development Dataset: Bearing subset",
+        url="https://zenodo.org/records/6355122",
+        metadata_resource="metadata/mimii-dg-bearing.jsonld",
+    ),
+    DatasetSpec(
+        key="machine-predictive-maintenance-classification",
+        title="Machine Predictive Maintenance Classification",
+        url="https://data.hammerhai.eu/de/dataset/1697740",
+        metadata_resource="metadata/machine-predictive-maintenance-classification.jsonld",
+    ),
+    DatasetSpec(
+        key="workpieces-image-dataset",
+        title="Workpieces image dataset",
+        url="https://zenodo.org/records/16361102",
+        metadata_resource="metadata/workpieces-image-dataset.jsonld",
+    ),
+)
+_EXAMPLE_DATASETS.update({spec.key: spec for spec in _MULTIMODAL_EXAMPLES})
 
 EXAMPLE_DATASETS = MappingProxyType(_EXAMPLE_DATASETS)
 

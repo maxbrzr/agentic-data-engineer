@@ -1,312 +1,186 @@
 # Agentic Data Engineer
 
-Agentic Data Engineer turns raw tabular datasets into reproducible, ML-ready
-outputs. An agent inspects the data, chooses a task and leakage-aware split,
-creates a reusable processor, and exports validated train/test data. The pipeline
-then generates ML Croissant metadata and provenance.
+Turns a raw DCAT-AP dataset (tabular, image, audio, document or multimodal) into
+a reproducible, ML-ready package. An agent inspects the data, picks the task and
+a leakage-safe split, and writes `processor.py`. The host checks that work and
+adds Croissant metadata and provenance. The agent runs in a Docker sandbox,
+with OpenCode (default) or Pi as the harness.
 
-OpenCode is the default agent harness. Pi is available as an alternative. Both
-run in restricted Docker containers; no agent GUI is required.
+> **Consolidation branch:** merges `main` and `Multimodal`. Open decisions are in
+> [docs/consolidation-main-multimodal.md](docs/consolidation-main-multimodal.md).
 
-The current version supports configured local-backed DCAT-AP examples and
-direct DCAT-AP dataset URLs. Catalogue discovery and publishing are not
-implemented yet:
+## Setup
 
-- dataset discovery through the Piveau REST API;
-- uploading or registering results with Piveau;
-- data integration across datasets;
-- non-tabular data.
-
-## Quick start
-
-Requirements: Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and Docker
-Desktop with Compose.
-
-Install (both harnesses are included):
+Requirements: Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Docker Desktop.
 
 ```bash
 uv sync
+cp .env.example .env   # then add at least one API key (see Providers)
 ```
 
-List or run an example:
+## Run
 
 ```bash
-uv run agentic-data-engineer --list-examples
-uv run agentic-data-engineer --list-models
-uv run agentic-data-engineer --example machine-failure
-uv run agentic-data-engineer --harness pi \
-  --example predictive-maintenance-engine-data \
-  --provider kit
+uv run ade --list                         # examples
+uv run ade machine-failure                # one example (OpenCode, KIT DeepSeek)
+uv run ade bearing --harness pi --augment # Pi, with augmented training data
+uv run ade https://catalog.example.org/dataset/x   # any DCAT-AP dataset URL
+uv run ade --all                          # every example
 ```
 
-The examples are 13 datasets from Kaggle, Hugging Face, Zenodo, and DaRUS
-(`--list-examples`). Their records come from the harvesting scripts' local
-catalog server, which serves the repaired catalogs until they are uploaded to
-data.hammerhai.eu. Start it first, in `harvesting-scripts`:
+The CLI downloads the dataset, starts the containers it needs and removes them
+again when the run ends. That covers the agent container, the isolated
+processor check and, if it wasn't running yet, the MCP validation server.
 
-```bash
-uv run harvest serve --port 8000
-```
+| Option | Meaning |
+| --- | --- |
+| `--harness opencode\|pi` | Agent harness (default `opencode`) |
+| `--provider`, `--model` | Model; `uv run ade --list-models` lists them (default `kit/kit.deepseek-v4-flash`) |
+| `--augment` | Agent adds augmented training data via `augment.py` |
+| `--output-format csv\|parquet` | Manifest format (default `csv`; dcat-ap-hub reads only CSV for now) |
+| `--feedback-rounds N` | How often failed host checks go back to the agent (default 2) |
+| `--force-download`, `--test` | Re-download; print the composed system prompt |
 
-dcat-ap-hub then downloads each example from its source portal into
-`data/<key>/` on its first run and reuses it afterwards. Set `ADE_CATALOG_URL`
-to use another server.
+`uv run ade --help` lists the advanced options (timeouts, retries, URLs).
 
-Each dataset is downloaded and checked before the agent sandbox starts; a
-dataset the pipeline cannot use, such as one whose record has no license,
-fails with a one-line error, and with `--all` the remaining datasets still run.
+### Examples
 
-Run an arbitrary DCAT-AP dataset URL:
+The 13 tabular examples come from the local catalog server of
+`harvesting-scripts`. Start it first, there: `uv run harvest serve --port 8000`
+(`ADE_CATALOG_URL` points elsewhere). The six non-tabular examples ship their
+DCAT-AP record in the package and need no server: `copper-rings-insertion-attempts`
+(multimodal), `workpieces-image-dataset`, `vale-semantic-terrain-segmentation`,
+`printed-paper-scratches` (images), `bearing` (audio) and
+`machine-predictive-maintenance-classification` (CSV). Downloads land in
+`data/<key>/` and are reused.
 
-```bash
-uv run agentic-data-engineer \
-  --url 'https://catalog.example.org/dataset/example' \
-  --provider kit
-```
+## Providers
 
-The URL must be absolute and use HTTP or HTTPS. The pipeline derives a stable
-`url-<hash>` key for its `data/` and `output/` directories. The URL must resolve
-to a dataset supported by `dcat-ap-hub`, and its downloaded metadata must
-contain the fields required for Croissant generation.
+Put the key of the provider you use in `.env`; it only reaches the container
+at runtime.
 
-Pi is selected by default (`--harness opencode` switches). Both harnesses default to
-`kit/kit.deepseek-v4-flash` (requires `KIT_TOOLBOX_API_KEY`). The CLI builds the container,
-mounts the selected dataset, and checks the sandbox automatically. Diagnostic
-commands are available through `./scripts/opencode`.
+| Provider | `.env` key | Notes |
+| --- | --- | --- |
+| `kit` (default) | `KIT_TOOLBOX_API_KEY` | KIT KI-Toolbox (Settings → Accounts → API Key, after the ILIAS course). Free local models; see the [SCC model table](https://www.scc.kit.edu/dienste/ki-toolbox.php#KI-Modelle). `kit.glm-5.3-flash` often exceeds the 5-min request timeout. |
+| `gwdg` | `SAIA_API_KEY` | GWDG SAIA |
+| `blablador` | `BLABLADOR_API_KEY` | Helmholtz Blablador; token with `read_user` scope from [Helmholtz Codebase](https://codebase.helmholtz.cloud/-/user_settings/personal_access_tokens). Stable aliases `alias-code` (default), `alias-fast`, `alias-large`, `alias-huge`; rate-limited per alias. |
+| `opencode` | – | Free OpenCode Zen models, OpenCode harness only (default `mimo-v2.6-flash-free`) |
 
-## Use GWDG and select a model
+Each provider is one file in `src/agentic_data_engineer/providers/`. After
+changing one, run `scripts/sync-models` to regenerate the Docker model configs
+(`--check-live` compares with the providers' live model lists). The tests fail
+if the configs drift.
 
-Create the ignored credentials file:
-
-```bash
-cp .env.example .env
-```
-
-Add your GWDG SAIA key to `.env`:
-
-```dotenv
-SAIA_API_KEY=your-current-api-key
-```
-
-Select GWDG and a model when running the pipeline:
-
-```bash
-uv run agentic-data-engineer \
-  --example machine-failure \
-  --provider gwdg \
-  --model glm-5.3-flash
-```
-
-Run `uv run agentic-data-engineer --list-models` for the supported models, and
-see [Update provider models](#update-provider-models) to change them.
-
-You can also export `AGENT_MODEL_PROVIDER` and `AGENT_MODEL_ID` in your shell.
-The API key remains in the ignored `.env` file and is injected into the
-container at runtime.
-
-## Use the KIT KI-Toolbox
-
-KIT students can use the KI-Toolbox after completing the required ILIAS course
-and signing in once at <https://ki-toolbox.scc.kit.edu>. Generate a personal
-API key under `Settings > Accounts > API Key`, then add it to the ignored
-`.env` file:
-
-```dotenv
-KIT_TOOLBOX_API_KEY=your-current-api-key
-```
-
-The `kit` provider intentionally exposes only the local KIT-hosted models that
-the SCC currently lists without per-token charges. Consult the
-[SCC model table](https://www.scc.kit.edu/dienste/ki-toolbox.php#KI-Modelle)
-for the authoritative current list:
-
-- `kit.mistral-small-4-119b-a8b`
-- `kit.deepseek-v4-flash`
-- `kit.glm-5.3-flash`
-
-Run one of them with either harness:
-
-```bash
-uv run agentic-data-engineer \
-  --example machine-failure \
-  --provider kit \
-  --model kit.glm-5.3-flash
-
-uv run agentic-data-engineer \
-  --harness pi \
-  --example machine-failure \
-  --provider kit \
-  --model kit.glm-5.3-flash
-```
-
-`kit.deepseek-v4-flash` is selected by default when `--provider kit` is used
-without an explicit `--model`. `kit.glm-5.3-flash` answers too slowly for
-long agent sessions: its requests regularly exceed the 5-minute request timeout.
-
-KIT changes the available models over time. Check the SCC model table if a
-configured model ID stops working; the older ZML model overview is no longer
-maintained.
-
-## Use Helmholtz Blablador
-
-[Blablador](https://sdlaml.pages.jsc.fz-juelich.de/ai/guides/blablador_api_access/)
-is the Helmholtz LLM service at Jülich. Create a personal access token with the
-`read_user` scope on [Helmholtz Codebase](https://codebase.helmholtz.cloud/-/user_settings/personal_access_tokens)
-(log in with your university account; tokens last at most one year) and add it
-to `.env`:
-
-```dotenv
-BLABLADOR_API_KEY=your-token
-```
-
-The catalog lists Blablador's stable aliases, which keep working when the
-models behind them change:
-
-- `alias-code` (default): Qwen3.8 27B, 262k context, trained for code
-- `alias-fast`: GPT-OSS 120B, high throughput
-- `alias-large`: Qwen3.8 Flash Next, balance of accuracy and speed
-- `alias-huge`: MiniMax M2.7, best quality but slow and the strictest rate limit
-
-```bash
-uv run agentic-data-engineer \
-  --example machine-failure \
-  --provider blablador \
-  --model alias-code
-```
-
-Experimental aliases (e.g. `alias-deepseek-v4-flash-0731`) come and go without
-notice and are left out; `scripts/sync-models --check-live` lists them. External
-users are rate-limited per alias (e.g. 40 requests per minute for `alias-code`);
-throttled requests get HTTP 429.
-
-## Update provider models
-
-Each provider is defined in one file under
-[`src/agentic_data_engineer/providers/`](src/agentic_data_engineer/providers/):
-`blablador.json`, `gwdg.json`, `kit.json`, and `opencode.json`. Each file holds the endpoint, the
-API-key variable, the supported harnesses, the default model, the model list,
-and `ignore`: model-ID prefixes deliberately left out, such as external or
-non-chat models. The CLI choices, `--list-models`, and both Docker harness
-configs are derived from these files.
-
-When a provider changes its models:
-
-```bash
-scripts/sync-models --check-live   # compare with each provider's /models endpoint
-# edit src/agentic_data_engineer/providers/<provider>.json
-scripts/sync-models                # regenerate docker/opencode/opencode.json and docker/pi/models.json
-```
-
-Do not edit the two Docker configs' model sections by hand; the test suite
-fails when they drift from the provider files.
-
-## Pi harness
-
-OpenCode is the default; pass `--harness pi` to use Pi instead. Pi is installed
-inside its Docker image, so it needs no host installation or daemon:
-
-```bash
-uv run agentic-data-engineer \
-  --harness pi \
-  --example machine-failure \
-  --provider gwdg \
-  --model glm-5.3-flash
-```
-
-Pi starts a disposable container for each turn and stores its session in the
-run directory.
-
-## Pipeline
+## How a run works
 
 ```text
-configured example
-    → dcat-ap-hub retrieval
-    → DCAT metadata preflight
-    → OpenCode or Pi agent
-    → processor.py + train.csv + test.csv
-    → Croissant Baker
-    → dataset package (data/ for dcat-ap-hub)
-    → isolated processor check
-    → croissant.json + provenance.json
+dataset → dcat-ap-hub download → metadata preflight
+  → agent in Docker sandbox: processor.py, train/test, report.md (+ augment.py)
+  → host checks (failures go back into the same agent session)
+  → isolated re-run of process()/augment() → package → croissant.json, DCAT-AP record, provenance.jsonld
 ```
 
-The agent infers the task, target, preprocessing, and split from sampled data,
-then writes and validates the artifacts. Retrieval, orchestration, Croissant
-generation, and provenance run on the host; only the agent harness runs in
-Docker. A common interface keeps the pipeline independent of harness and model.
+- **Sandbox:**
+  - the agent sees the dataset read-only and only the current run folder writable,
+    both under neutral `/workspace/...` paths (no host paths in prompts or logs);
+  - it runs as a non-root user with no capabilities and no Docker socket;
+  - network access is only for the model provider and the MCP server.
+- **Containers:**
+  - Pi runs one `--rm` container per turn;
+  - OpenCode runs a server container that starts with the run and is removed when the run ends;
+  - generated code never runs on the host.
+- **Validation tools:** the agent calls the MCP server's tools while it works
+  (`check_split_manifests`, `validate_tabular|image|audio|series`,
+  `validate_augmentation`). OpenCode sees them as `ade-tools_<tool>`, Pi as
+  `mcp__ade_tools__<tool>`.
+- **Host checks:** after the agent reports completion, the host:
+  1. replays the agent's last call of each validator, read from the session;
+     the manifest's file columns decide which validators are required;
+  2. adds `check_split_manifests`;
+  3. checks `report.md` (required sections) and `augment.py`;
+  4. re-runs `process()` (and `augment()`) in a separate container with no
+     network, requiring byte-identical manifests and files below `train/` and
+     `test/`.
 
-## Sandbox
+  Failures go back to the agent. If they remain after `--feedback-rounds`, the
+  run fails.
+- **Prompts:** `prompts/system.md` plus one modality skill the
+  agent loads itself ([prompts/README.md](prompts/README.md)).
 
-The agent container receives:
+## Augmentation
 
-- `data/<example>/` as read-only;
-- `output/<example>/` as writable;
-- an otherwise read-only container filesystem and isolated temporary storage;
-- network access only as required for provider calls.
+With `--augment` the agent writes `augment.py`, using only the bundled
+`ade_augment` library:
 
-It runs as a non-root user with Linux capabilities dropped,
-`no-new-privileges` enabled, and no Docker socket. Startup checks fail if the
-raw data is writable or the output directory is not writable. Other datasets
-and their outputs are outside the writable boundary.
+```python
+from ade_augment import Augmenter, image
 
-OpenCode runs as a local service; Pi runs as a disposable one-shot container.
+SEED = 42
 
-After the agent, the pipeline re-runs `processor.py` on the packaged `data/`
-folder in a separate one-shot container (`compose.processor.yml`): no network,
-read-only filesystem except that folder, and the same Python packages as the
-agents (`docker/processor/requirements.txt`). It calls
-`process(data_dir, data_dir/processed)` exactly as dcat-ap-hub does and rejects
-the run unless `train.csv` and `test.csv` are byte-identical to the agent's
-exports. Generated code never runs on the host.
+def augment(split_dir):
+    aug = Augmenter(split_dir, seed=SEED, target="label")
+    aug.apply(image.horizontal_flip)
+    aug.apply(image.brightness, copies=2, where={"label": "scratch"}, factor=[0.8, 1.2])
+    aug.write()
+```
+
+The library seeds and names every variant and writes `train_augmented.<fmt>`
+(original rows first), `augmentation.csv` (lineage, parameters, hashes) and
+`train/augmented/`. `train.<fmt>` stays the canonical split.
+
+Methods:
+- **image:** flips, brightness, contrast, rotation, noise, blur;
+- **audio:** noise, gain, time shift, pitch shift, time stretch, reverb, Mixup;
+- **spectrograms:** masks, time warp, Mixup;
+- **tabular:** noise, SMOTE, Borderline-SMOTE, ADASYN, SMOTENC, SMOTEN, oversampling, smoothed bootstrap, temporal interpolation.
 
 ## Outputs
 
-Each run has a unique provider/model-qualified directory, so runs never
-overwrite one another:
-
 ```text
-output/<example>/runs/<timestamp>__<provider>__<model>__<run-id>/
-├── processor.py
-├── train.csv
-├── test.csv
-├── croissant.json
-├── provenance.json
-├── data/                  # dcat-ap-hub dataset folder, added after the agent run
-│   ├── <original files>
-│   ├── processor.py       # copy of the generated processor
-│   └── dcat-ap-metadata.jsonld  # draft: original metadata + processor entry
-├── agent.log              # live agent log, written during the run
-└── agent_transcript.md    # full session transcript, written at the end
+output/<example>/runs/<time>__<provider>__<model>__<id>/
+├── processor.py            # process(data_dir, output_dir): parse, split, export
+├── train.csv  test.csv     # or .parquet; assets in train/ and test/
+├── report.md               # the agent's decisions
+├── augment.py  train_augmented.csv  augmentation.csv   # only with --augment
+├── dcat-ap-metadata.jsonld # DCAT-AP record of the AI-ready dataset (for the catalog)
+├── croissant.json          # Croissant 1.1: manifests, record sets, asset FileSets
+├── provenance.jsonld       # PROV-O: activity, agents, every run and raw file with its hash
+├── ade_augment/            # vendored augmentation library, only with --augment
+├── scratch/                # anything else the agent left behind
+└── agent.log  transcript.md
 ```
 
-`provenance.json` records the harness, provider, model, run IDs, and artifact
-hashes, and the result and runtime of the processor check. Under
-`source_data` it records where the raw data came from: the catalog record
-(`record_url`), the folder it was copied from (relative to the workspace), a
-hash for every file, and, from dcat-ap-hub's `dcat-ap-sources.json`, the URL each
-file was downloaded from (`origins`). Files the hub did not download, such as
-ones placed by hand in a configured example folder, are listed as `unrecorded`;
-downloads that failed or returned an HTML page as `failed_sources`. The raw data is copied only after the agent finishes, so the
-agent never gets a writable copy. Files from failed runs remain available for
-diagnosis.
+**Metadata for the catalog.** `dcat-ap-metadata.jsonld` is a DCAT-AP
+record of the AI-ready dataset: its own title and description, the raw
+record's license, keywords, themes and creators, `prov:wasDerivedFrom` and
+`dct:source` the raw dataset (by URI; the raw files stay its distributions),
+a short `prov:wasGeneratedBy` activity (times, harness, model, checks), the
+processor as an `rdfs:Resource` with the hub's profile, and `croissant.json`
+and `provenance.jsonld` as distributions. The full account of the run is
+`provenance.jsonld`: one graph with the activity (options, every host-check
+round, the processor check), the agents and one entity per run file and per
+raw file, each with its SHA-256 and origin.
 
-`processor.py` defines a module-level `process(data_dir, output_dir)` function,
-and `data/dcat-ap-metadata.jsonld` is the draft record of the AI-ready dataset,
-built with dcat-ap-hub: the raw record's distributions, its own id `#dataset`,
-`prov:wasDerivedFrom` the raw dataset, the title suffix " (AI-ready)", and an
-`rdfs:Resource` for `processor.py` with `dct:conformsTo`
-`https://data.hammerhai.eu/vocab/Processor`, linked via `dct:relation`. So each run's
-`data/` folder is a complete dcat-ap-hub dataset before anything is uploaded:
+Files will be hosted on S3, so every hosting-dependent URL in the three files
+is a placeholder (`https://ade.invalid/run/…`, `https://ade.invalid/dataset`)
+that the upload step replaces ([docs/publish-to-s3.md](docs/publish-to-s3.md),
+not implemented yet). [docs/dcat-ap-hub-interface.md](docs/dcat-ap-hub-interface.md)
+tracks what dcat-ap-hub still needs, e.g. following `prov:wasDerivedFrom` to
+download the raw data.
 
-```python
-from dcat_ap_hub import Dataset
+## Development
 
-ds = Dataset.from_directory("output/<example>/runs/<run>/data")
-ds.process()  # writes data/processed/train.csv and test.csv
+```bash
+uv run python -m unittest discover -s tests                          # unit tests
+ADE_DOCKER_TESTS=1 uv run python -m unittest tests.test_processor_check   # + Docker checks
+uv run --project mcp_server python -m unittest discover -s mcp_server/tests
+./scripts/mcp start|stop|status      # MCP validation server by hand
+./scripts/opencode probe <key>       # sandbox diagnostics
 ```
 
-This runs generated code on your machine, so only process runs you trust; the
-pipeline's own check runs it in the isolated container instead. The record
-names the processor by the relative URL `processor.py`, so publishing the record
-next to `processor.py` keeps it valid: dcat-ap-hub resolves the URL against the
-record's own URL.
+Further docs:
+- [MCP server](mcp_server/README.md)
+- [dcat-ap-hub interface](docs/dcat-ap-hub-interface.md)
+- [OpenCode 2 (open feature)](docs/opencode-v2.md)
+- [Publishing to S3 (open feature)](docs/publish-to-s3.md)
+- [consolidation notes](docs/consolidation-main-multimodal.md)

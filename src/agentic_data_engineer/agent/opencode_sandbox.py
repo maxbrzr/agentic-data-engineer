@@ -1,11 +1,16 @@
+"""Start, check and stop the OpenCode sandbox container for one run directory."""
+
+import hashlib
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.request import urlopen
 
+from ..sandbox_paths import SANDBOX_ROOT, is_sandbox_path, to_sandbox
 from .provider_env import (
     PROVIDER_ENV_REQUIREMENTS,
     require_provider_environment,
@@ -36,21 +41,20 @@ def read_sandbox_attestation(
     probe_token = marker.get("probe_token")
     if (
         not isinstance(output_value, str)
-        or not isinstance(probe_name, str)
-        or probe_name != PROBE_PREFIX + str(probe_token)
         or not isinstance(probe_token, str)
-        or not probe_token
+        or re.fullmatch(r"[0-9a-f]{32}", probe_token) is None
+        or probe_name != PROBE_PREFIX + probe_token
     ):
         raise ValueError("sandbox attestation has no valid live-mount probe")
 
-    output_dir = Path(output_value).resolve()
     expected_output_dir = expected_output_dir.resolve()
+    output_dir = _host_mount(output_value, expected_output_dir)
     if output_dir != expected_output_dir and not _is_within(
         expected_output_dir,
         output_dir,
     ):
         raise ValueError(
-            f"sandbox output mount is {output_dir}, which does not contain "
+            f"sandbox output mount is {output_value}, which does not contain "
             f"the requested output {expected_output_dir}"
         )
 
@@ -72,7 +76,24 @@ def read_sandbox_attestation(
     return marker
 
 
+def _host_mount(container_value: str, expected_host: Path) -> Path:
+    """
+    Host folder behind the container's output mount.
+
+    The marker names ``/workspace/output/<key>/runs/<run>``; its trailing parts
+    match the expected host run folder, which gives the host side without the
+    container ever seeing a host path. Host paths (no sandbox) pass through.
+    """
+    if not is_sandbox_path(container_value):
+        return Path(container_value).resolve()
+    tail = PurePosixPath(container_value).relative_to(SANDBOX_ROOT).parts
+    if tail and expected_host.parts[-len(tail):] == tail:
+        return Path(*expected_host.parts[: len(expected_host.parts) - len(tail)]).joinpath(*tail)
+    return Path("/nonexistent-sandbox-mount").joinpath(*tail)
+
+
 def _is_within(path: Path, parent: Path) -> bool:
+    """Whether ``path`` is ``parent`` or inside it."""
     try:
         path.relative_to(parent)
     except ValueError:
@@ -82,7 +103,7 @@ def _is_within(path: Path, parent: Path) -> bool:
 
 @dataclass(slots=True)
 class OpencodeSandboxManager:
-    """Ensure that the local Compose sandbox matches one example."""
+    """Ensure that the local Compose sandbox mounts exactly one run directory."""
 
     project_root: Path
     base_url: str = "http://127.0.0.1:54321"
@@ -91,6 +112,7 @@ class OpencodeSandboxManager:
     command_runner: CommandRunner = subprocess.run
 
     def __post_init__(self) -> None:
+        """Resolve the project root and derive the attestation URL from the server URL."""
         self.project_root = self.project_root.expanduser().resolve()
         self.base_url = self.base_url.rstrip("/")
         if self.base_url not in MANAGED_OPENCODE_URLS:
@@ -107,19 +129,22 @@ class OpencodeSandboxManager:
     def ensure(
         self,
         example_key: str,
+        output_dir: Path,
         *,
         data_dir_name: str | None = None,
         required_provider: str | None = None,
     ) -> None:
-        """Start or switch the sandbox unless its marker already matches."""
+        """Start or switch the sandbox unless it already mounts this run directory."""
         self._require_provider_environment(required_provider)
         data_dir_name = data_dir_name or example_key
+        output_dir = output_dir.expanduser().resolve()
         if self._matches(
             example_key,
+            output_dir,
             data_dir_name=data_dir_name,
             required_provider=required_provider,
         ):
-            print(f"OpenCode sandbox already matches {example_key}.")
+            print(f"OpenCode sandbox already matches {output_dir}.")
             return
 
         launcher = self.project_root / "scripts" / "opencode"
@@ -129,10 +154,10 @@ class OpencodeSandboxManager:
                 f"not exist: {launcher}"
             )
 
-        print(f"Starting OpenCode sandbox for {example_key}...")
+        print(f"Starting OpenCode sandbox for {example_key} run {output_dir.name}...")
         try:
             self.command_runner(
-                [str(launcher), "start", example_key, data_dir_name],
+                [str(launcher), "start", example_key, str(output_dir), data_dir_name],
                 cwd=self.project_root,
                 check=True,
             )
@@ -144,6 +169,7 @@ class OpencodeSandboxManager:
 
         if not self._matches(
             example_key,
+            output_dir,
             data_dir_name=data_dir_name,
             required_provider=required_provider,
         ):
@@ -152,17 +178,40 @@ class OpencodeSandboxManager:
                 f"the host visibility check for {example_key!r}."
             )
 
+    def stop(self, example_key: str) -> None:
+        """Stop and remove the OpenCode container (``scripts/opencode stop``)."""
+        launcher = self.project_root / "scripts" / "opencode"
+        try:
+            self.command_runner([str(launcher), "stop", example_key], cwd=self.project_root, check=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"Could not stop the OpenCode sandbox: {exc}")
+
+    def data_dir_name(self, data_dir: Path) -> str:
+        """
+        Name of the folder under data/ to mount: the one containing ``data_dir``.
+
+        dcat-ap-hub downloads into ``data/<key>/<title>/``, so the mount is the
+        top-level folder, as for the Pi harness.
+        """
+        data_root = (self.project_root / "data").resolve()
+        try:
+            return Path(data_dir).resolve().relative_to(data_root).parts[0]
+        except (ValueError, IndexError) as exc:
+            raise ValueError(f"Dataset folder {data_dir} is not inside {data_root}") from exc
+
     def _matches(
         self,
         example_key: str,
+        expected_output: Path,
         *,
         data_dir_name: str | None = None,
         required_provider: str | None = None,
     ) -> bool:
-        expected_data = (
-            self.project_root / "data" / (data_dir_name or example_key)
-        ).resolve()
-        expected_output = (self.project_root / "output" / example_key).resolve()
+        """Whether the running container already mounts this run directory and data folder."""
+        expected_data = to_sandbox(
+            self.project_root / "data" / (data_dir_name or example_key), self.project_root
+        )
+        expected_container_output = to_sandbox(expected_output, self.project_root)
         try:
             marker = self.attestation_reader(
                 str(self.attestation_url),
@@ -172,6 +221,7 @@ class OpencodeSandboxManager:
             return False
 
         configured_providers = marker.get("configured_providers", [])
+        expected_config_sha256 = self._expected_config_sha256()
         provider_ready = (
             required_provider not in PROVIDER_ENV_REQUIREMENTS
             or (
@@ -181,18 +231,32 @@ class OpencodeSandboxManager:
         )
         return (
             marker.get("example_key") == example_key
-            and self._path(marker.get("data_root")) == expected_data
-            and self._path(marker.get("output_dir")) == expected_output
+            and marker.get("data_root") == expected_data
+            and marker.get("output_dir") == expected_container_output
             and marker.get("data_read_only") is True
             and marker.get("output_writable") is True
+            and (
+                expected_config_sha256 is None
+                or marker.get("opencode_config_sha256")
+                == expected_config_sha256
+            )
             and provider_ready
         )
 
+    def _expected_config_sha256(self) -> str | None:
+        """Hash of ``docker/opencode/opencode.json``, so config changes restart the container."""
+        config_path = self.project_root / "docker" / "opencode" / "opencode.json"
+        if not config_path.is_file():
+            return None
+        return hashlib.sha256(config_path.read_bytes()).hexdigest()
+
     def _require_provider_environment(self, provider: str | None) -> None:
+        """Fail early when the provider's API key is missing from ``.env``."""
         require_provider_environment(self.project_root, provider)
 
     @staticmethod
     def _path(value: Any) -> Path | None:
+        """Resolve a marker value to a path, or None."""
         if not isinstance(value, str) or not value:
             return None
         return Path(value).resolve()

@@ -92,6 +92,18 @@
     }
   },
   "share": "disabled",
+  "skills": {
+    "paths": [
+      "/etc/opencode/skills"
+    ]
+  },
+  "mcp": {
+    "ade-tools": {
+      "type": "remote",
+      "url": "http://mcp-server:8000/mcp",
+      "enabled": true
+    }
+  },
   "permission": {
     "*": "allow",
     "read": "allow",
@@ -108,6 +120,7 @@
     "websearch": "deny",
     "task": "deny",
     "question": "deny",
-    "doom_loop": "deny"
+    "doom_loop": "deny",
+    "skill": "allow"
   }
 }

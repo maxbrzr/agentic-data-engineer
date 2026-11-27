@@ -1,3 +1,9 @@
+"""Agentic Data Engineer: turns DCAT-AP datasets into reproducible, ML-ready packages.
+
+Entry point: ``uv run ade`` (:mod:`agentic_data_engineer.cli`). The core flow
+lives in :class:`agentic_data_engineer.pipeline.DataEngineeringPipeline`.
+"""
+
 from typing import TYPE_CHECKING, Any
 
 from .config import PipelineConfig

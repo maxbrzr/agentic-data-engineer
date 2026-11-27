@@ -9,3 +9,10 @@
 !docker/opencode/**
 !docker/pi/
 !docker/pi/**
+!prompts/
+!prompts/skills/
+!prompts/skills/**
+!mcp_server/
+!mcp_server/**
+mcp_server/.venv
+mcp_server/**/__pycache__

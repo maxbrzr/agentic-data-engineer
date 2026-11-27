@@ -10,6 +10,7 @@ from typing import Any
 
 
 def build_pi_transcript(session_dir: Path, run_id: str) -> str:
+    """Render the Pi session files in ``session_dir`` as a Markdown transcript."""
     entries = _read_entries(session_dir)
     results = {
         message.get("toolCallId"): message
@@ -69,7 +70,27 @@ def build_pi_transcript(session_dir: Path, run_id: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def pi_tool_calls(session_dir: Path) -> list[dict[str, Any]]:
+    """Every tool call of the Pi session in order, as ``{"tool": name, "arguments": {...}}``."""
+    calls = []
+    for entry in _read_entries(session_dir):
+        message = entry.get("message")
+        if entry.get("type") != "message" or not isinstance(message, dict):
+            continue
+        if message.get("role") != "assistant" or not isinstance(message.get("content"), list):
+            continue
+        for part in message["content"]:
+            if isinstance(part, dict) and part.get("type") == "toolCall":
+                arguments = part.get("arguments")
+                calls.append({
+                    "tool": part.get("name"),
+                    "arguments": arguments if isinstance(arguments, dict) else {},
+                })
+    return calls
+
+
 def _read_entries(session_dir: Path) -> list[dict[str, Any]]:
+    """Read all JSON lines of the session files in order."""
     entries: list[dict[str, Any]] = []
     for path in sorted(session_dir.glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -83,6 +104,7 @@ def _read_entries(session_dir: Path) -> list[dict[str, Any]]:
 
 
 def _tool_line(call: dict[str, Any], result: dict[str, Any] | None) -> str:
+    """One summary line for a tool call with its status."""
     if result is None:
         icon, status = "…", "no result"
     elif result.get("isError"):
@@ -93,6 +115,7 @@ def _tool_line(call: dict[str, Any], result: dict[str, Any] | None) -> str:
 
 
 def _label(arguments: Any) -> str:
+    """Main argument of a tool call (command, path or pattern) for display."""
     if isinstance(arguments, dict):
         for key in ("command", "path", "pattern", "file_path"):
             if isinstance(arguments.get(key), str):
@@ -107,6 +130,7 @@ def _label(arguments: Any) -> str:
 
 
 def _result_text(result: dict[str, Any] | None) -> str:
+    """Text content of a tool result."""
     if result is None:
         return ""
     content = result.get("content", [])
@@ -120,6 +144,7 @@ def _result_text(result: dict[str, Any] | None) -> str:
 
 
 def _append_fenced(lines: list[str], text: str, max_chars: int) -> None:
+    """Append text as a fenced Markdown block, truncated to ``max_chars``."""
     if len(text) > max_chars:
         text = text[:max_chars] + "\n... [truncated]"
     lines.extend(["```text", text.rstrip(), "```", ""])

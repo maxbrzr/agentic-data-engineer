@@ -1,10 +1,11 @@
 FROM node:22-trixie-slim
 
-ARG OPENCODE_VERSION=1.18.9
+ARG OPENCODE_VERSION=1.19.6
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         ca-certificates \
+        ffmpeg \
         python3 \
         python3-venv \
         ripgrep \
@@ -22,6 +23,7 @@ RUN python3 -m venv /opt/agent-runtime \
 COPY src ./src
 COPY docker/opencode/attestation_server.py ./attestation_server.py
 COPY docker/opencode/opencode.json /etc/opencode/opencode.json
+COPY prompts/skills /etc/opencode/skills
 COPY docker/opencode/entrypoint.sh /usr/local/bin/opencode-entrypoint
 
 RUN chmod 0555 /usr/local/bin/opencode-entrypoint

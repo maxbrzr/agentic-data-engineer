@@ -19,3 +19,5 @@
 - add knowledge graph with examples, maybe curated benchmark examples, so we converge
 
 - analyze class balance, intended use, mldcat-ap support
+
+- (lars) can we also scrape the description text from the KI Allianz somehow?

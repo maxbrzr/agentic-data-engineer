@@ -1,6 +1,15 @@
+"""Pi harness: runs the Pi coding agent in a disposable Docker container per turn.
+
+Each turn is one ``scripts/pi run`` (``docker compose run --rm``). The session
+is stored in the run directory, so continuations and host feedback resume it
+with ``--continue``. JSON events are streamed to ``agent.log``; the final
+session is rendered to ``transcript.md``.
+"""
+
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -12,6 +21,7 @@ from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
+from ..augmentation_output import augmentation_audit_error
 from ..contracts import (
     AGENT_LOG_NAME,
     AGENT_TRANSCRIPT_NAME,
@@ -19,13 +29,22 @@ from ..contracts import (
     AgentRunResult,
     ModelConfig,
 )
-from .pi_transcript import build_pi_transcript
+from .pi_transcript import build_pi_transcript, pi_tool_calls
 from .provider_env import require_provider_environment
 
 CommandRunner = Callable[..., Any]
 Sleeper = Callable[[float], None]
 
-REQUIRED_OUTPUTS = ("processor.py", "train.csv", "test.csv")
+# Pi events left out of agent.log: streaming deltas and repeated copies of
+# messages that message_end / tool_execution_end already carry.
+LOG_DROPPED_EVENTS = frozenset(
+    {"message_update", "tool_execution_update", "message_start", "turn_end"}
+)
+# Longer strings in agent.log are cut; the transcript keeps the full text.
+LOG_TEXT_LIMIT = 2000
+# Pi session files in the run folder; needed only while the run continues.
+SESSION_DIR_NAME = ".pi-sessions"
+
 TRANSIENT_PROVIDER_MARKERS = (
     "no provider available",
     "rate limit",
@@ -43,9 +62,21 @@ TRANSIENT_PROVIDER_MARKERS = (
     "status code: 504",
 )
 
+def _shorten(value: Any) -> Any:
+    """Cut every string longer than ``LOG_TEXT_LIMIT``, recursively."""
+    if isinstance(value, str) and len(value) > LOG_TEXT_LIMIT:
+        cut = len(value) - LOG_TEXT_LIMIT
+        return value[:LOG_TEXT_LIMIT] + f"… [{cut} more characters; full text in {AGENT_TRANSCRIPT_NAME}]"
+    if isinstance(value, dict):
+        return {key: _shorten(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_shorten(item) for item in value]
+    return value
+
 
 @dataclass(frozen=True, slots=True)
 class PiSettings:
+    """Timeouts, retry and continuation limits for the Pi harness."""
     project_root: Path
     timeout_seconds: float = 1200
     # Reasoning models can stay silent for minutes before replying; a stall
@@ -56,6 +87,7 @@ class PiSettings:
     retry_backoff_seconds: float = 2.0
 
     def __post_init__(self) -> None:
+        """Resolve the project root to an absolute path."""
         object.__setattr__(
             self,
             "project_root",
@@ -85,36 +117,93 @@ class PiHarness:
         command_runner: CommandRunner | None = None,
         sleeper: Sleeper = sleep,
     ) -> None:
+        """Create the harness; ``command_runner`` replaces the streaming runner in tests."""
         self.settings = settings
         self._command_runner = command_runner
         self._sleeper = sleeper
         self._progress_channel: str | None = None
+        # Last Pi session id per run folder, for the transcript written at close.
+        self._run_ids: dict[Path, str] = {}
 
     @property
     def name(self) -> str:
+        """Harness name recorded in provenance."""
         return "pi"
 
     def run(self, request: AgentRequest, model: ModelConfig) -> AgentRunResult:
+        """Start a new Pi session with the task prompt and drive it until the outputs exist."""
         request.output_dir.mkdir(parents=True, exist_ok=True)
         launcher = self.settings.project_root / "scripts" / "pi"
         if not launcher.is_file():
             raise RuntimeError(f"Pi container launcher does not exist: {launcher}")
         self._require_provider_environment(model.provider_id)
+        return self._drive(launcher, request, model, request.task_prompt, resume_from=None)
 
-        session_dir = request.output_dir / ".pi-sessions"
+    def resume(
+        self,
+        request: AgentRequest,
+        model: ModelConfig,
+        previous: AgentRunResult,
+        message: str,
+    ) -> AgentRunResult:
+        """Continue the stored Pi session with ``message`` (host feedback)."""
+        launcher = self.settings.project_root / "scripts" / "pi"
+        self._require_provider_environment(model.provider_id)
+        return self._drive(launcher, request, model, message, resume_from=previous)
+
+    def close(self, request: AgentRequest) -> None:
+        """
+        Delete the Pi session files once the run, feedback rounds included, is over.
+
+        Every turn runs in its own ``--rm`` container, so there is no container
+        to stop. ``.pi-sessions/`` is only needed to continue the session; its
+        content stays in ``transcript.md`` and ``agent.log``. The
+        transcript is written again first, so a run that failed before writing
+        it does not lose the conversation.
+        """
+        session_dir = request.output_dir / SESSION_DIR_NAME
+        if any(session_dir.glob("*.jsonl")):
+            transcript = build_pi_transcript(session_dir, self._run_ids.get(request.output_dir, "unknown"))
+            (request.output_dir / AGENT_TRANSCRIPT_NAME).write_text(transcript, encoding="utf-8")
+        shutil.rmtree(session_dir, ignore_errors=True)
+
+    def _drive(
+        self,
+        launcher: Path,
+        request: AgentRequest,
+        model: ModelConfig,
+        first_prompt: str,
+        *,
+        resume_from: AgentRunResult | None,
+    ) -> AgentRunResult:
+        """
+        Run Pi turns until the required outputs exist or continuations run out.
+
+        The first turn sends ``first_prompt``; later turns send a continuation
+        prompt listing what is missing. With ``resume_from`` the existing session
+        is continued and the earlier log is kept. Writes ``agent.log`` and
+        ``transcript.md`` and returns the run result.
+        """
+        session_dir = request.output_dir / SESSION_DIR_NAME
+        log_path = request.output_dir / AGENT_LOG_NAME
         event_chunks: list[str] = []
         run_id: str | None = None
         message_id: str | None = None
-        missing = self._missing_outputs(request.output_dir)
+        if resume_from is not None:
+            previous_log = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
+            event_chunks.append(previous_log + "\n[harness] Host checks failed; resuming the session with feedback.\n")
+            run_id = resume_from.run_id
+            message_id = resume_from.message_id
+        missing = self._missing_outputs(request)
 
         for continuation in range(self.settings.max_continuations + 1):
             prompt = (
-                request.task_prompt
+                first_prompt
                 if continuation == 0
-                else self._continuation_prompt(request.output_dir, missing)
+                else self._continuation_prompt(request.agent_output_dir, missing)
             )
             request_path = request.output_dir / f".pi-request-{uuid4().hex}.json"
-            request_path.write_text(
+            request_text = (
                 json.dumps(
                     {
                         "provider_id": model.provider_id,
@@ -122,11 +211,11 @@ class PiHarness:
                         "model_parameters": dict(model.parameters),
                         "system_prompt": request.system_prompt,
                         "task_prompt": prompt,
-                        "session_dir": str(session_dir),
-                        "continue_session": continuation > 0,
+                        # Container path; the runner checks it is inside the run folder.
+                        "session_dir": f"{request.agent_output_dir}/{SESSION_DIR_NAME}",
+                        "continue_session": continuation > 0 or resume_from is not None,
                     }
-                ),
-                encoding="utf-8",
+                )
             )
 
             try:
@@ -134,6 +223,7 @@ class PiHarness:
                     launcher,
                     request,
                     request_path,
+                    request_text,
                     continuation,
                     event_chunks,
                 )
@@ -143,9 +233,18 @@ class PiHarness:
             parsed_id, parsed_message_id, _ = self._parse_events(
                 completed.stdout or ""
             )
+            answered = self._answering_models(completed.stdout or "")
+            unexpected = answered - {(model.provider_id, model.model_id)}
+            if unexpected:
+                raise ValueError(
+                    f"Pi model mismatch: requested {model.provider_id}/{model.model_id}, "
+                    f"but {', '.join(f'{p}/{m}' for p, m in sorted(unexpected))} answered."
+                )
             run_id = parsed_id or run_id
+            if run_id:
+                self._run_ids[request.output_dir] = run_id
             message_id = parsed_message_id or message_id
-            missing = self._missing_outputs(request.output_dir)
+            missing = self._missing_outputs(request)
             if not missing:
                 break
             if continuation < self.settings.max_continuations:
@@ -186,6 +285,7 @@ class PiHarness:
                 "provider_id": model.provider_id,
                 "model_id": model.model_id,
             },
+            tool_calls=tuple(pi_tool_calls(session_dir)),
         )
 
     def _run_with_provider_retries(
@@ -193,10 +293,19 @@ class PiHarness:
         launcher: Path,
         request: AgentRequest,
         request_path: Path,
+        request_text: str,
         continuation: int,
         event_chunks: list[str],
     ) -> Any:
+        """
+        Run one Pi container turn, retrying transient provider errors with backoff.
+
+        The container's runner deletes the request file as soon as it has read
+        it (the agent must not see it), so it is written again before every
+        attempt.
+        """
         for provider_attempt in range(self.settings.max_provider_retries + 1):
+            request_path.write_text(request_text, encoding="utf-8")
             try:
                 command = [
                     str(launcher),
@@ -285,6 +394,7 @@ class PiHarness:
         lines: queue.Queue[tuple[str, str | None]] = queue.Queue()
 
         def read_stream(name: str, stream) -> None:
+            """Forward lines from one container stream into the shared queue."""
             try:
                 for line in iter(stream.readline, ""):
                     lines.put((name, line))
@@ -378,6 +488,7 @@ class PiHarness:
 
     @staticmethod
     def _terminate_process_group(process: subprocess.Popen) -> None:
+        """Stop a running Pi process and its children (SIGTERM, then SIGKILL)."""
         if process.poll() is not None:
             return
         try:
@@ -390,6 +501,7 @@ class PiHarness:
                 pass
 
     def _show_progress(self, stream_name: str, line: str) -> None:
+        """Print a compact, human-readable line for one Pi event or container message."""
         if stream_name == "stderr":
             print(f"[pi-container] {line.rstrip()}", file=sys.stderr, flush=True)
             return
@@ -453,19 +565,36 @@ class PiHarness:
 
     @staticmethod
     def _retained_log_line(stream_name: str, line: str) -> str | None:
-        """Drop quadratic partial snapshots; final messages remain authoritative."""
+        """
+        Keep a compact JSON event log; the full session is in ``transcript.md``.
+
+        Pi repeats every message and tool result in several events
+        (``message_start``, ``message_end``, ``turn_end``, ``agent_end``).
+        Only the events the harness needs are kept (session, tool calls and
+        results, assistant ``message_end``), with long strings cut to a preview.
+        """
         if stream_name != "stdout":
             return line
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             return line
-        if event.get("type") in {"message_update", "tool_execution_update"}:
+        if not isinstance(event, dict):
+            return line
+        event_type = event.get("type")
+        if event_type in LOG_DROPPED_EVENTS:
             return None
-        return line
+        if event_type == "agent_end":
+            return json.dumps({"type": "agent_end"}) + "\n"
+        if event_type == "message_end":
+            message = event.get("message")
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                return None  # user and tool-result messages repeat tool_execution_end
+        return json.dumps(_shorten(event), ensure_ascii=False) + "\n"
 
     @staticmethod
     def _display_value(value: Any, *, limit: int = 800) -> str:
+        """Shorten a tool argument or result for console display."""
         if value in (None, "", {}, []):
             return ""
         try:
@@ -479,10 +608,12 @@ class PiHarness:
 
     @staticmethod
     def _append_live_note(output_dir: Path, note: str) -> None:
+        """Append a ``[harness]`` note to the live ``agent.log``."""
         with (output_dir / AGENT_LOG_NAME).open("a", encoding="utf-8") as stream:
             stream.write(f"\n[harness] {note}\n")
 
     def _require_provider_environment(self, provider_id: str) -> None:
+        """Fail early when the provider's API key is missing from ``.env``."""
         require_provider_environment(self.settings.project_root, provider_id)
 
     def _mounted_data_dir_name(self, data_dir: Path) -> str:
@@ -500,27 +631,43 @@ class PiHarness:
             raise ValueError(f"Dataset folder {data_dir} is not inside {data_root}") from exc
 
     @staticmethod
-    def _missing_outputs(output_dir: Path) -> list[str]:
-        return [name for name in REQUIRED_OUTPUTS if not (output_dir / name).is_file()]
+    def _missing_outputs(request: AgentRequest) -> list[str]:
+        """List required artifacts (and augmentation audit problems) not yet on the host."""
+        missing = [
+            name
+            for name in request.required_outputs
+            if not (request.output_dir / name).is_file()
+        ]
+        if request.data_augmentation:
+            error = augmentation_audit_error(request.output_dir)
+            if error:
+                missing.append(
+                    f"{error}; export the augmented observations in the train manifest "
+                    "and record them in augmentation.csv"
+                )
+        return missing
 
     @staticmethod
-    def _continuation_prompt(output_dir: Path, missing: list[str]) -> str:
+    def _continuation_prompt(output_dir: str, missing: list[str]) -> str:
+        """Prompt for a follow-up turn that names the missing artifacts."""
         return (
             "Continue the same task from the existing files. Pi stopped before "
             f"the host could see these required artifacts in {output_dir}: "
             f"{missing}. Do not restart exploration and do not read complete raw "
             "tables with the read tool. Create the missing artifacts, run the "
-            "required validations, and verify processor.py, train.csv, and test.csv "
-            "exist before finishing."
+            "required validations, and verify that all of these artifacts exist "
+            "before finishing."
         )
 
     @staticmethod
     def _is_transient_provider_error(message: str) -> bool:
+        """Whether a provider error message looks temporary (rate limit, 5xx, ...)."""
         normalized = message.lower()
         return any(marker in normalized for marker in TRANSIENT_PROVIDER_MARKERS)
 
     @staticmethod
     def _parse_events(payload: str) -> tuple[str | None, str | None, str]:
+        """Extract session id, last assistant message id and final text from JSON events."""
         run_id = None
         message_id = None
         final_text = ""
@@ -536,8 +683,10 @@ class PiHarness:
             message = event.get("message")
             if not isinstance(message, dict) or message.get("role") != "assistant":
                 continue
-            if isinstance(message.get("id"), str):
-                message_id = message["id"]
+            # Pi 1.x calls it responseId (the provider's response id).
+            identifier = message.get("id") or message.get("responseId")
+            if isinstance(identifier, str):
+                message_id = identifier
             text_parts: list[str] = []
             content = message.get("content", [])
             if isinstance(content, str):
@@ -555,7 +704,27 @@ class PiHarness:
         return run_id, message_id, final_text
 
     @staticmethod
+    def _answering_models(payload: str) -> set[tuple[str, str]]:
+        """(provider, model) pairs named by the assistant messages of an event stream."""
+        models = set()
+        for line in payload.splitlines():
+            try:
+                event = json.loads(line)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            message = event.get("message") if isinstance(event, dict) else None
+            if (
+                isinstance(message, dict)
+                and message.get("role") == "assistant"
+                and isinstance(message.get("provider"), str)
+                and isinstance(message.get("model"), str)
+            ):
+                models.add((message["provider"], message["model"]))
+        return models
+
+    @staticmethod
     def _event_error(payload: str) -> str | None:
+        """Return the last error message reported in the JSON event stream, if any."""
         for line in reversed(payload.splitlines()):
             try:
                 event = json.loads(line)

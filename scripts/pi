@@ -3,6 +3,7 @@ set -eu
 
 usage() {
     echo "Usage: scripts/pi run <dataset-key> <data-dir-name> <request-file>" >&2
+    echo "<request-file> must be directly inside one directory below output/<dataset-key>/runs/." >&2
     exit 2
 }
 
@@ -25,15 +26,24 @@ compose_file="$project_root/compose.pi.yml"
 dataset_dir="$project_root/data/$data_dir_name"
 output_dir="$project_root/output/$example_key"
 
-case "$request_file" in
-    "$output_dir"/*) ;;
+mkdir -p "$dataset_dir" "$output_dir"
+
+# Only the request's run directory is mounted, so the agent cannot see earlier runs.
+run_dir=$(CDPATH= cd -- "$(dirname -- "$request_file")" && pwd -P)
+runs_root=$(CDPATH= cd -- "$output_dir" && pwd -P)/runs
+case "$run_dir" in
+    "$runs_root"/*/*|"$runs_root"/)
+        echo "Pi request file must be directly inside one run directory below $runs_root" >&2
+        exit 2
+        ;;
+    "$runs_root"/*) ;;
     *)
-        echo "Pi request file must be inside $output_dir" >&2
+        echo "Pi request file must be directly inside one run directory below $runs_root" >&2
         exit 2
         ;;
 esac
-
-mkdir -p "$dataset_dir" "$output_dir"
+RUN_NAME=$(basename -- "$run_dir")
+export RUN_NAME
 
 ADE_UID=$(id -u)
 ADE_GID=$(id -g)
@@ -42,7 +52,13 @@ export ADE_UID
 export ADE_GID
 export EXAMPLE_KEY="$example_key"
 export DATA_DIR_NAME="$data_dir_name"
-export PI_REQUEST_FILE="$request_file"
+export ADE_RUN_DIR="$run_dir"
+# Container path of the request (the run folder is /workspace/output/<key>/runs/<run>).
+export PI_REQUEST_FILE="/workspace/output/$example_key/runs/$RUN_NAME/$(basename -- "$request_file")"
+
+# Shared network with the MCP server (see compose.mcp.yml).
+docker network inspect ade-mcp >/dev/null 2>&1 \
+    || docker network create ade-mcp >/dev/null
 
 exec docker compose --file "$compose_file" run \
     --build \

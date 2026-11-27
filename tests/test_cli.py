@@ -1,3 +1,4 @@
+from pathlib import Path
 import contextlib
 import io
 import unittest
@@ -36,6 +37,9 @@ class CliTests(unittest.TestCase):
         stderr = io.StringIO()
         with (
             mock.patch.object(cli, "DataEngineeringPipeline", FakePipeline),
+            mock.patch.object(cli.McpCheckRunner, "available", return_value=True),
+            mock.patch.object(cli.McpCheckRunner, "tool_names", return_value=set(cli.ALLOWED_TOOLS)),
+            mock.patch.object(cli, "stop_mcp_server"),
             mock.patch(
                 "agentic_data_engineer.agent.opencode_sandbox.OpencodeSandboxManager",
                 return_value=sandbox,
@@ -67,5 +71,33 @@ class CliTests(unittest.TestCase):
             [("edge-ai-industrial-robot-motion", "retrieved-edge-ai-industrial-robot-motion")],
             pipeline.runs,
         )
-        # The sandbox starts only for the dataset that passed preparation.
-        self.assertEqual(1, sandbox.ensure.call_count)
+        # The OpenCode harness starts the sandbox per run directory, not the CLI.
+        sandbox.ensure.assert_not_called()
+
+    def test_mcp_server_is_started_and_stopped_only_if_needed(self):
+        calls = []
+        runner = mock.MagicMock(url="http://x/mcp")
+        runner.available.side_effect = [False, True]
+        started = cli.ensure_mcp_server(Path("/ws"), runner, starter=lambda cmd, **kw: calls.append(cmd))
+        self.assertTrue(started)
+        self.assertEqual([["/ws/scripts/mcp", "start"]], calls)
+        runner.available.side_effect = [True]
+        runner.tool_names.return_value = set(cli.ALLOWED_TOOLS)
+        self.assertFalse(cli.ensure_mcp_server(Path("/ws"), runner, starter=lambda cmd, **kw: calls.append(cmd)))
+        self.assertEqual(1, len(calls))
+
+    def test_running_server_without_current_tools_is_rejected(self):
+        runner = mock.MagicMock(url="http://x/mcp")
+        runner.available.return_value = True
+        runner.tool_names.return_value = set(cli.ALLOWED_TOOLS) - {"validate_series"}
+        with self.assertRaisesRegex(RuntimeError, "lacks validate_series.*scripts/mcp stop"):
+            cli.ensure_mcp_server(Path("/ws"), runner, starter=lambda cmd, **kw: None)
+
+    def test_positional_datasets_and_urls(self):
+        parser = cli.build_parser()
+        args = parser.parse_args(["machine-failure", "https://example.org/dataset/x"])
+        specs = cli._selected_specs(args, parser)
+        self.assertEqual("machine-failure", specs[0].key)
+        self.assertTrue(specs[1].key.startswith("url-"))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            cli._selected_specs(parser.parse_args(["no-such-example"]), parser)

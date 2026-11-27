@@ -1,3 +1,5 @@
+"""Dataset retrieval: the example catalog and the dcat-ap-hub retriever."""
+
 from .catalog import (
     EXAMPLE_DATASETS,
     dataset_spec_from_url,

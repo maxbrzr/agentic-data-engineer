@@ -19,7 +19,13 @@ services:
       - no-new-privileges:true
     pids_limit: 256
     volumes:
+      # Raw files + package files as one read-only dataset folder (hard links,
+      # assembled by the pipeline); only processed/ is writable.
       - type: bind
-        source: "${PACKAGE_DIR:?Set PACKAGE_DIR to the packaged dataset folder}"
+        source: "${DATASET_DIR:?Set DATASET_DIR to the assembled dataset folder}"
         target: /dataset
+        read_only: true
+      - type: bind
+        source: "${OUTPUT_DIR:?Set OUTPUT_DIR to the empty output folder}"
+        target: /dataset/processed
     command: ["/dataset"]
