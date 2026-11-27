@@ -6,9 +6,6 @@ a leakage-safe split, and writes `processor.py`. The host checks that work and
 adds Croissant metadata and provenance. The agent runs in a Docker sandbox,
 with OpenCode (default) or Pi as the harness.
 
-> **Consolidation branch:** merges `main` and `Multimodal`. Open decisions are in
-> [docs/consolidation-main-multimodal.md](docs/consolidation-main-multimodal.md).
-
 ## Setup
 
 Requirements: Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Docker Desktop.
@@ -183,4 +180,4 @@ Further docs:
 - [dcat-ap-hub interface](docs/dcat-ap-hub-interface.md)
 - [OpenCode 2 (open feature)](docs/opencode-v2.md)
 - [Publishing to S3 (open feature)](docs/publish-to-s3.md)
-- [consolidation notes](docs/consolidation-main-multimodal.md)
+- [merge of main and Multimodal](docs/consolidation-main-multimodal.md)
