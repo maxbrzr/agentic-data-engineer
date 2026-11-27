@@ -5,8 +5,11 @@ Covers both ends of the hub in the VISION.md lifecycle:
 
 1. raw record -> hub download -> (fake) agent output -> dataset package ->
    ``Dataset.from_directory().process()`` reproduces train/test;
-2. the package published under a URL -> ``Dataset.from_url()`` -> download ->
-   ``process()`` reproduces train/test.
+2. the package published under a URL (placeholders rewritten as the upload
+   will) -> ``Dataset.from_url()`` -> download the package, follow
+   ``prov:wasDerivedFrom`` to the raw dataset and download it -> ``process()``
+   reproduces train/test. Following that link is done by the test until
+   dcat-ap-hub does it (docs/dcat-ap-hub-interface.md, section 1).
 
 The agent itself is replaced by a fixed processor.py, so this test checks only
 the interfaces, not the model.
@@ -27,7 +30,14 @@ from dcat_ap_hub.processing.processor import apply_processor_logic
 
 from agentic_data_engineer.pipeline import DataEngineeringPipeline
 from agentic_data_engineer.retrieval import DcatApHubRetriever, dataset_spec_from_url
-from test_architecture import VALID_REPORT
+
+VALID_REPORT = "".join(
+    f"## {title}\n\n" + "Documented decision with evidence. " * 15 + "\n\n"
+    for title in (
+        "Modality and skill", "Target candidates", "Split strategy",
+        "Validation results", "Limitations and assumptions",
+    )
+)
 
 # Stands in for the agent's generated processor; follows the prompt's contract.
 PROCESSOR = '''
@@ -132,6 +142,7 @@ class HubContractTests(unittest.TestCase):
             retrieved.data_dir, record_url=spec.url, workspace_root=self.root
         )
         DataEngineeringPipeline.build_dataset_package(output_dir, spec, retrieved.data_dir)
+        DataEngineeringPipeline.write_dataset_record(output_dir, retrieved)
         return retrieved, output_dir
 
     def assertReproduces(self, processed: Path, output_dir: Path):
@@ -145,7 +156,13 @@ class HubContractTests(unittest.TestCase):
         draft = json.loads((output_dir / "data" / "dcat-ap-metadata.jsonld").read_text())
         [processor] = [n for n in draft["@graph"] if n.get("@id", "").endswith("#processor")]
         self.assertEqual({"@id": PROCESSOR_PROFILE_URI}, processor["dct:conformsTo"])
-        self.assertEqual("processor.py", processor["dcat:downloadURL"])
+        self.assertEqual(
+            {"@id": "https://ade.invalid/package/data/processor.py"}, processor["dcat:downloadURL"]
+        )
+        # The raw files are no longer distributions of the AI-ready record.
+        self.assertFalse(
+            [n for n in draft["@graph"] if "part1.csv" in json.dumps(n)]
+        )
 
     def test_hub_folder_is_safe_and_holds_every_file(self):
         retrieved, _ = self._run_fake_agent()
@@ -188,28 +205,34 @@ class HubContractTests(unittest.TestCase):
         self.assertEqual([], source["failed_sources"])
 
     def test_published_package_processes_from_url(self):
-        _, output_dir = self._run_fake_agent()
-        # Publishing = hosting the draft record next to processor.py: its
-        # relative processor URL resolves against the record's URL.
+        retrieved, output_dir = self._run_fake_agent()
+        (output_dir / "provenance.jsonld").write_text("{}")
+        # Publishing = uploading the run's files and replacing the placeholders.
+        base = f"{self.base}/ai-ready/"
         hosted = self.remote / "ai-ready"
-        hosted.mkdir()
-        for name in ("processor.py", "dcat-ap-metadata.jsonld"):
-            (hosted / name).write_bytes((output_dir / "data" / name).read_bytes())
+        for relative in ("data/processor.py", "data/dcat-ap-metadata.jsonld", "provenance.jsonld"):
+            target = hosted / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            text = (output_dir / relative).read_text()
+            text = text.replace("https://ade.invalid/package/", base)
+            text = text.replace("https://ade.invalid/dataset", base + "dataset")
+            target.write_text(text)
 
-        ds = Dataset.from_url(f"{self.base}/ai-ready/dcat-ap-metadata.jsonld")
-        # The AI-ready record is its own dataset, derived from the raw one.
+        ds = Dataset.from_url(f"{base}data/dcat-ap-metadata.jsonld")
         self.assertEqual("Pump: Sensor/Data (AI-ready)", ds.title)
         self.assertEqual(["https://piveau.io/set/data/pump-sensor-data"], ds._meta.derived_from)
-        files = ds.download(data_dir=self.root / "consumer", verbose=False)
-        self.assertIn("processor.py", {f.path.name for f in files})
-        ds.process(verbose=False)
+        package = ds.download(data_dir=self.root / "consumer", verbose=False)
+        self.assertIn("processor.py", {f.path.name for f in package})
 
-        self.assertReproduces(ds.processed_path, output_dir)
-
-        # The downloaded folder works offline as well.
-        offline = Dataset.from_directory(files.root)
-        offline.process(force=True, verbose=False)
-        self.assertReproduces(offline.processed_path, output_dir)
+        # Follow prov:wasDerivedFrom: the catalog serves the raw record (here
+        # under the URL it was harvested from) and its files.
+        raw = Dataset.from_url(self.record_url).download(data_dir=self.root / "consumer-raw", verbose=False)
+        folder = Path(raw.root)
+        shutil.copy2(Path(package.root) / "processor.py", folder / "processor.py")
+        shutil.copy2(Path(package.root) / "dcat-ap-metadata.jsonld", folder / "dcat-ap-metadata.jsonld")
+        combined = Dataset.from_directory(folder)
+        combined.process(verbose=False)
+        self.assertReproduces(combined.processed_path, output_dir)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,8 @@ import ade_augment
 
 from .augment_check import check_augment_script
 from .report_check import check_report
+from .provenance import PROVENANCE_NAME, build_provenance, run_files, write_provenance
+from .publication import build_dataset_record
 from .augmentation_output import (
     AUGMENTATION_PREVIEW_NAME,
     augmentation_audit_error,
@@ -47,7 +49,6 @@ from .contracts import (
 )
 from .retrieval import get_example, list_examples
 
-from dcat_ap_hub import add_processor, ai_ready_record
 from dcat_ap_hub.metadata.constants import (
     METADATA_FILENAME,
     SOURCES_MANIFEST,
@@ -57,13 +58,10 @@ from dcat_ap_hub.metadata.transfer import read_sources_manifest
 SOURCE_DATA_DIR_NAME = "data"
 SCRATCH_DIR_NAME = "scratch"
 DATASET_METADATA_NAME = METADATA_FILENAME
-# Per-file hashes and download URLs of the raw data (referenced from provenance).
-SOURCE_LISTING_NAME = "source_files.json"
 # Directories the skills export model-input and annotation assets into.
 SPLIT_ASSET_DIRS = ("train", "test")
 # The augmentation library, vendored into augmented dataset packages.
 AUGMENT_LIBRARY_DIR = "ade_augment"
-VOCAB = "https://data.hammerhai.eu/vocab/"
 
 
 class DataEngineeringPipeline:
@@ -126,8 +124,9 @@ class DataEngineeringPipeline:
         """Run the pipeline for a configured example or URL-derived spec."""
         retrieved = prepared or self.prepare(spec, force_download=force_download)
 
+        started = datetime.now(UTC).isoformat(timespec="seconds")
         output_dir = self._create_run_output_dir(spec.key)
-        provenance_path = output_dir / "provenance.json"
+        provenance_path = output_dir / PROVENANCE_NAME
         provenance_path.unlink(missing_ok=True)
         output_format = self.config.output_format
         workspace = self.config.workspace_root
@@ -158,28 +157,45 @@ class DataEngineeringPipeline:
         scratch = self.move_scratch_files(output_dir, output_format=output_format)
         metadata_result = self.metadata_generator.generate(retrieved, output_dir)
         # The raw files are recorded where they are, not copied: the package
-        # only holds what the run adds; its record points at the raw data.
-        source_data = self.split_source_listing(
-            self.record_source_data(
-                retrieved.data_dir,
-                record_url=retrieved.spec.url,
-                workspace_root=self.config.workspace_root,
-            ),
-            output_dir,
+        # only holds what the run adds; its record points at the raw dataset.
+        source_data = self.record_source_data(
+            retrieved.data_dir,
+            record_url=retrieved.spec.url,
+            workspace_root=self.config.workspace_root,
         )
-        source_data["dataset_package"] = package
-        source_data["host_validation"] = {
-            "check_runner": self.check_runner.name if self.check_runner else None,
-            "feedback_rounds": len(rounds) - 1,
-            "rounds": rounds,
-        }
+        ended = datetime.now(UTC).isoformat(timespec="seconds")
+        raw_uri = self.write_dataset_record(
+            output_dir,
+            retrieved,
+            augmentation=self.config.data_augmentation,
+            activity=self._activity_summary(agent_result, rounds, started, ended),
+        )
         self._write_provenance(
             provenance_path,
-            retrieved,
-            agent_result,
-            metadata_result,
-            source_data,
-            scratch,
+            raw_uri=raw_uri,
+            started=started,
+            ended=ended,
+            agent_result=agent_result,
+            metadata_generator=metadata_result.generator,
+            source_data=source_data,
+            details={
+                "options": {
+                    "output_format": output_format,
+                    "data_augmentation": self.config.data_augmentation,
+                },
+                "host_validation": {
+                    "check_runner": self.check_runner.name if self.check_runner else None,
+                    "feedback_rounds": len(rounds) - 1,
+                    "rounds": rounds,
+                },
+                "dataset_package": package,
+                "raw_data": {
+                    key: source_data[key]
+                    for key in ("path", "record_url", "sources_manifest", "unrecorded", "failed_sources")
+                },
+                # Files the agent left besides its deliverables, kept for diagnosis.
+                "scratch": [f"{SCRATCH_DIR_NAME}/{name}" for name in scratch],
+            },
         )
         return PipelineRunResult(
             dataset=retrieved,
@@ -433,8 +449,7 @@ class DataEngineeringPipeline:
             SOURCE_DATA_DIR_NAME,
             SCRATCH_DIR_NAME,
             "croissant.json",
-            "provenance.json",
-            SOURCE_LISTING_NAME,
+            PROVENANCE_NAME,
         }
         moved = sorted(
             path.name
@@ -500,31 +515,6 @@ class DataEngineeringPipeline:
         }
 
     @classmethod
-    def split_source_listing(cls, source_data: dict, output_dir: Path) -> dict:
-        """
-        Move the per-file hashes and URLs to ``source_files.json``.
-
-        Media datasets have thousands of files; provenance keeps counts, the
-        distinct download URLs and the hash of the listing instead.
-        """
-        files, origins = source_data["files"], source_data["origins"]
-        listing = {
-            name: {"sha256": digest, "origin": origins.get(name)}
-            for name, digest in files.items()
-        }
-        path = output_dir / SOURCE_LISTING_NAME
-        path.write_text(json.dumps(listing, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-        summary = {key: value for key, value in source_data.items() if key not in ("files", "origins")}
-        summary["files"] = {
-            "count": len(files),
-            "with_origin": len(origins),
-            "listing": SOURCE_LISTING_NAME,
-            "listing_sha256": cls._sha256(path),
-        }
-        summary["origin_urls"] = sorted(set(origins.values()))
-        return summary
-
-    @classmethod
     def build_dataset_package(
         cls,
         output_dir: Path,
@@ -536,34 +526,18 @@ class DataEngineeringPipeline:
         """
         Write the AI-ready package to <output_dir>/data: only the new files.
 
-        Holds a copy of processor.py and a draft dcat-ap-metadata.jsonld for the
-        AI-ready dataset, built with dcat-ap-hub from the raw record in
-        ``raw_dir``: ``ai_ready_record`` gives it its own id, keeps the raw
-        distributions and adds ``prov:wasDerivedFrom`` the raw dataset;
-        ``add_processor`` declares the processor. The raw files are not copied:
-        a consumer downloads them through the record's distributions. The id and
-        processor URL are relative, so they stay valid when published as is.
-
-        With augmentation, augment.py and a copy of the ade_augment library are
-        added and declared as ``#augmenter`` and ``#augmentation-library``.
+        Holds a copy of processor.py and, with augmentation, augment.py and a
+        copy of the ade_augment library. The raw files are not copied: a
+        consumer downloads them through the raw dataset the record points to.
+        The record itself is written at the end of the run
+        (:meth:`write_dataset_record`), once Croissant and the checks are done.
+        ``spec`` and ``raw_dir`` are accepted for symmetry with the record.
         """
         data_dir = output_dir / SOURCE_DATA_DIR_NAME
         shutil.rmtree(data_dir, ignore_errors=True)
         data_dir.mkdir()
         processor = data_dir / PROCESSOR_FILENAME
         shutil.copy2(output_dir / PROCESSOR_FILENAME, processor)
-        metadata_path = data_dir / DATASET_METADATA_NAME
-        try:
-            document = json.loads((Path(raw_dir) / DATASET_METADATA_NAME).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            document = {}
-        try:
-            document = ai_ready_record(document, raw_id=spec.url)
-        except ValueError:
-            # The raw record had no dataset node; derive from the catalog URL.
-            raw = {"@graph": [{"@id": spec.url, "@type": "dcat:Dataset", "dct:title": spec.title}]}
-            document = ai_ready_record(raw)
-        document = add_processor(document)
         package: dict = {
             "processor": {
                 "path": f"{SOURCE_DATA_DIR_NAME}/{processor.name}",
@@ -574,14 +548,89 @@ class DataEngineeringPipeline:
             package["augmenter"], package["augmentation_library"] = cls._package_augmenter(
                 output_dir, data_dir
             )
-            document = cls._declare_augmenter(document)
-        metadata_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
-        package["metadata"] = {
-            "path": f"{SOURCE_DATA_DIR_NAME}/{metadata_path.name}",
-            "status": "draft; replaced by the published metadata",
-            "sha256": cls._sha256(metadata_path),
-        }
         return package
+
+    @classmethod
+    def write_dataset_record(
+        cls,
+        output_dir: Path,
+        retrieved: RetrievedDataset,
+        *,
+        augmentation: bool = False,
+        activity: dict | None = None,
+    ) -> str:
+        """
+        Write ``data/dcat-ap-metadata.jsonld`` for the AI-ready dataset; returns the raw dataset URI.
+
+        Built from the raw record next to the raw data (see
+        :mod:`agentic_data_engineer.publication`). Package files that exist are
+        declared; ``croissant.json``, ``provenance.jsonld`` and ``report.md``
+        are declared whenever they are part of the run (provenance is written
+        right after the record).
+        """
+        try:
+            raw_document = json.loads(
+                (Path(retrieved.data_dir) / DATASET_METADATA_NAME).read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError):
+            raw_document = {}
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        activity = {
+            "started": now,
+            "ended": now,
+            "software_version": _software_version(),
+            "harness": "",
+            "model": "",
+            "description": "",
+            **(activity or {}),
+        }
+        data_dir = output_dir / SOURCE_DATA_DIR_NAME
+        files = {
+            f"{SOURCE_DATA_DIR_NAME}/{path.relative_to(data_dir).as_posix()}": path
+            for path in sorted(data_dir.rglob("*"))
+            if path.is_file()
+        }
+        if (data_dir / AUGMENT_LIBRARY_DIR).is_dir():
+            files[f"{SOURCE_DATA_DIR_NAME}/{AUGMENT_LIBRARY_DIR}/"] = data_dir / AUGMENT_LIBRARY_DIR
+            activity.setdefault("augmentation_library_version", ade_augment.__version__)
+        for name in ("croissant.json", AGENT_REPORT_NAME):
+            if (output_dir / name).is_file():
+                files[name] = output_dir / name
+        files[PROVENANCE_NAME] = output_dir / PROVENANCE_NAME
+        document = build_dataset_record(
+            raw_document,
+            raw_uri=retrieved.spec.url,
+            raw_title=retrieved.metadata_title or retrieved.spec.title,
+            files=files,
+            activity=activity,
+            issued=now[:10],
+        )
+        metadata_path = data_dir / DATASET_METADATA_NAME
+        metadata_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        return next(
+            node["dct:source"]["@id"] for node in document["@graph"] if "dct:source" in node
+        )
+
+    def _activity_summary(self, agent_result, rounds: list[dict], started: str, ended: str) -> dict:
+        """The short account of the run that goes into the record's activity."""
+        model = self.config.model
+        checks = (
+            f"host checks passed after {len(rounds) - 1} feedback round(s)"
+            if self.check_runner is not None
+            else "host validator replay was disabled"
+        )
+        return {
+            "started": started,
+            "ended": ended,
+            "software_version": _software_version(),
+            "harness": agent_result.harness,
+            "model": f"{model.provider_id}/{model.model_id}",
+            "description": (
+                f"An LLM agent ({model.provider_id}/{model.model_id}, {agent_result.harness} "
+                f"harness, Docker sandbox) wrote processor.py; {checks}, and process() "
+                "reproduced every export byte for byte in an isolated container."
+            ),
+        }
 
     @classmethod
     def _package_augmenter(cls, output_dir: Path, data_dir: Path) -> tuple[dict, dict]:
@@ -605,133 +654,56 @@ class DataEngineeringPipeline:
             {"path": f"{SOURCE_DATA_DIR_NAME}/{AUGMENT_LIBRARY_DIR}", "version": ade_augment.__version__, "files": files},
         )
 
-    @staticmethod
-    def _declare_augmenter(document: dict) -> dict:
-        """
-        Add ``#augmenter`` (augment.py) and ``#augmentation-library`` to the draft.
-
-        Proposed vocabulary, see docs/dcat-ap-hub-interface.md section 6;
-        dcat-ap-hub has no ``add_augmenter()`` yet.
-        """
-        graph = document.get("@graph", [])
-        dataset = next(
-            (node for node in graph if isinstance(node, dict) and node.get("@id") == "#dataset"),
-            None,
-        )
-        if dataset is None:
-            raise ValueError("Draft record has no #dataset node to attach the augmenter to.")
-        graph.append({
-            "@id": "#augmenter",
-            "@type": "rdfs:Resource",
-            "dct:title": "Training-data augmentation",
-            "dct:description": "augment(split_dir) adds train_augmented and augmentation.csv after process().",
-            "dct:conformsTo": {"@id": VOCAB + "Augmenter"},
-            "dcat:downloadURL": {"@id": AUGMENT_FILENAME},
-            "dct:requires": {"@id": "#augmentation-library"},
-        })
-        graph.append({
-            "@id": "#augmentation-library",
-            "@type": "rdfs:Resource",
-            "dct:title": "ade_augment",
-            "dct:conformsTo": {"@id": VOCAB + "AugmentationLibrary"},
-            "dcat:downloadURL": {"@id": AUGMENT_LIBRARY_DIR + "/"},
-            "dcat:version": ade_augment.__version__,
-        })
-        relations = dataset.get("dct:relation", [])
-        if not isinstance(relations, list):
-            relations = [relations]
-        dataset["dct:relation"] = [*relations, {"@id": "#augmenter"}]
-        return document
-
     def _write_provenance(
         self,
         path: Path,
-        dataset,
+        *,
+        raw_uri: str,
+        started: str,
+        ended: str,
         agent_result,
-        metadata_result,
+        metadata_generator: str,
         source_data: dict,
-        scratch: list[str] | None = None,
+        details: dict,
     ) -> None:
-        """Write ``provenance.json``: agent identity, artifact hashes, sources, checks, options."""
+        """Write ``provenance.jsonld`` (PROV-O, see :mod:`agentic_data_engineer.provenance`)."""
         model = self.config.model
-        agent_identity = {
-            "harness": agent_result.harness,
-            "provider": model.provider_id,
-            "model": model.model_id,
-            "run_id": agent_result.run_id,
-            "message_id": agent_result.message_id,
-        }
-        artifacts: dict[str, dict] = {}
-        agent_files = (
+        output_format = self.config.output_format
+        deliverables = (
             PROCESSOR_FILENAME,
-            *split_file_names(self.config.output_format),
+            *split_file_names(output_format),
             AGENT_REPORT_NAME,
             AUGMENT_FILENAME,
-            augmented_train_name(self.config.output_format),
+            augmented_train_name(output_format),
             AUGMENTATION_AUDIT_NAME,
             AUGMENTATION_PREVIEW_NAME,
         )
-        for name in agent_files:
-            artifact_path = path.parent / name
-            if not artifact_path.is_file():
-                continue  # report and augmentation files are optional
-            artifacts[name] = {
-                "producer_type": "agent",
-                **agent_identity,
-                "sha256": self._sha256(artifact_path),
-            }
-
-        for role, metadata_key in (
-            ("run_log", "run_log"),
-            ("run_report", "report"),
-        ):
-            value = agent_result.metadata.get(metadata_key)
-            if not isinstance(value, str):
-                continue
-            artifact_path = Path(value).expanduser().resolve()
-            if not artifact_path.is_file() or artifact_path.parent != path.parent:
-                continue
-            artifacts[artifact_path.name] = {
-                "producer_type": "harness",
-                "artifact_role": role,
-                **agent_identity,
-                "sha256": self._sha256(artifact_path),
-            }
-
-        metadata_path = metadata_result.path.expanduser().resolve()
-        artifacts[metadata_path.name] = {
-            "producer_type": "metadata_generator",
-            "generator": metadata_result.generator,
-            "derived_from_agent_run": agent_identity,
-            "sha256": self._sha256(metadata_path),
-        }
-
-        document = {
-            "created_at_utc": datetime.now(UTC).isoformat(),
-            "dataset": {
-                "key": dataset.spec.key,
-                "title": dataset.spec.title,
-                "catalog_url": dataset.spec.url,
+        files = run_files(
+            path.parent,
+            deliverables,
+            logs=(AGENT_LOG_NAME, AGENT_TRANSCRIPT_NAME),
+            metadata=("croissant.json",),
+        )
+        document = build_provenance(
+            output_dir=path.parent,
+            raw_uri=raw_uri,
+            started=started,
+            ended=ended,
+            software_version=_software_version(),
+            agent={
+                "harness": agent_result.harness,
+                "provider": model.provider_id,
+                "model": model.model_id,
+                "run_id": agent_result.run_id,
+                "message_id": agent_result.message_id,
             },
-            "agent_run": agent_identity,
-            "options": {
-                "output_format": self.config.output_format,
-                "data_augmentation": self.config.data_augmentation,
-            },
-            "artifacts": artifacts,
-            "source_data": source_data,
-            # Files the agent left besides its deliverables, kept for diagnosis.
-            "scratch": [f"{SCRATCH_DIR_NAME}/{name}" for name in scratch or []],
-        }
-        temporary_path = path.with_name(f".{path.name}.tmp")
-        try:
-            temporary_path.write_text(
-                json.dumps(document, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
-            temporary_path.replace(path)
-        finally:
-            temporary_path.unlink(missing_ok=True)
+            files=files,
+            source_data=source_data,
+            activity_details=details,
+            metadata_generator=metadata_generator,
+            processor_checker=getattr(self.processor_checker, "name", None),
+        )
+        write_provenance(path, document)
 
     @staticmethod
     def _sha256(path: Path) -> str:
@@ -752,3 +724,13 @@ def _split_assets(output_dir: Path) -> list[str]:
         for path in (output_dir / split).rglob("*")
         if path.is_file()
     )
+
+
+def _software_version() -> str:
+    """Installed version of agentic-data-engineer."""
+    try:
+        from importlib.metadata import version
+
+        return version("agentic-data-engineer")
+    except Exception:  # not installed as a distribution (e.g. plain checkout)
+        return "unknown"

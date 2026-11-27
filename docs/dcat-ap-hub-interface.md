@@ -11,18 +11,38 @@ state of dcat-ap-hub (checked against the local checkout `../dcat-ap-hub`).
 
 ## 1. The dataset package
 
-After a successful run, ADE writes `output/<key>/runs/<run>/data/`, which is
-the folder to publish. It holds **only the new files**; the raw files are not
-copied. The draft record keeps the raw dataset's distributions, so a consumer
-downloads the raw files through the record:
+After a successful run, ADE writes `output/<key>/runs/<run>/data/`. It holds
+**only the new files**; the raw files are not copied. The record describes the
+AI-ready dataset only and references the raw dataset by URI
+(`prov:wasDerivedFrom` and `dct:source`); the raw files are the raw record's
+distributions, not this record's (§6):
 
 ```text
 data/
-├── dcat-ap-metadata.jsonld                  # draft record of the AI-ready dataset
+├── dcat-ap-metadata.jsonld                  # record of the AI-ready dataset
 ├── processor.py                             # required: process(data_dir, output_dir)
 ├── augment.py                               # optional: augment(split_dir)
 └── ade_augment/                             # vendored library, only with augment.py
 ```
+
+The run folder is published as a whole (S3, see `docs/publish-to-s3.md`):
+`data/`, `croissant.json`, `provenance.jsonld`, `report.md` and, if hosted, the
+exports. Every URL in the metadata is a placeholder below
+`https://ade.invalid/package/` (files) or `https://ade.invalid/dataset`
+(the dataset URI); the upload replaces them.
+
+- **hub: gap** — **follow `prov:wasDerivedFrom` to download the raw data.**
+  Today `download()` takes every `dcat:Distribution` in the record as data,
+  so with the new record it fetches the package's own files (Croissant,
+  provenance, the processor) but no raw files. Needed: when the dataset has
+  a processor and `prov:wasDerivedFrom` (or `dct:source`), fetch that record
+  (catalog URI, content negotiation for JSON-LD) and download its
+  distributions into the same dataset folder, then the package files. The
+  hub contract test (`tests/test_hub_contract.py`) does this by hand today.
+- **hub: gap** — files in the record are not data: the Croissant and
+  provenance distributions (`dct:conformsTo` Croissant / PROV-O) and the
+  `foaf:page` report should be downloaded as metadata, not passed to the
+  processor as raw files.
 
 The *dataset folder* a processor sees is this package plus the raw files
 (possibly in sub-folders), as dcat-ap-hub downloads them. ADE builds exactly
@@ -174,21 +194,40 @@ train = ds.load_split("train", augmented=False, resolve_paths=True)
 
 ## 5. Metadata the run provides
 
-- `croissant.json` (run folder, not yet inside `data/`): describes
-  `train.<fmt>` and `test.<fmt>`. Augmented data is **not** described yet.
-- `provenance.json`: harness, model, artifact hashes, processor check result
-  (`reproduced`, `not_checked`), source origins.
-- `report.md`: the agent's decisions (task, targets, split, augmentation).
-
-Open: should `croissant.json` and `report.md` be copied into `data/` so the
-published package is self-describing?
+- `croissant.json` (run folder): name, description and URL of the AI-ready
+  dataset; `train.<fmt>` and `test.<fmt>` as `cr:FileObject` (with record
+  sets) and every asset folder below `train/`/`test/` as a `cr:FileSet` (one
+  per file type, `includes` relative to `croissant.json`). Validated with
+  mlcroissant while the paths are local; then `contentUrl` becomes a
+  placeholder URL. Augmented data is **not** described yet.
+- `provenance.jsonld` (PROV-O JSON-LD, replaces `provenance.json` and
+  `source_files.json`): the activity (times, options, every host-check round,
+  processor check, failed downloads as `@json` literals), the agents
+  (software, harness with run/message id, model, metadata generator,
+  processor checker), one `prov:Entity` per run file (SHA-256, producer) and
+  one per raw file (SHA-256, `dct:isPartOf` the raw dataset,
+  `prov:wasDerivedFrom` its download URL).
+- `report.md`: the agent's decisions (task, targets, split, augmentation);
+  the record's `foaf:page`.
 
 ## 6. Record (`dcat-ap-metadata.jsonld`)
 
-Today ADE writes a draft record with dcat-ap-hub's `ai_ready_record()` and
-`add_processor()`: own id `#dataset`, `prov:wasDerivedFrom` the raw dataset,
-title suffix " (AI-ready)", and an `rdfs:Resource` `#processor` with
-`dct:conformsTo https://data.hammerhai.eu/vocab/Processor`.
+ADE builds the record itself (`agentic_data_engineer.publication`; the hub's
+`ai_ready_record()` is no longer used, because it copied the raw identifiers,
+landing page, quality scores and distributions):
+
+| Node | Content |
+| --- | --- |
+| dataset `https://ade.invalid/dataset` | own title (" (AI-ready)") and description, the raw record's keywords, themes, license, access rights and creators (with their nodes), `dct:issued`, `dcat:version`, `dct:source` + `prov:wasDerivedFrom` the raw dataset URI, `prov:wasGeneratedBy` `#activity`, `foaf:page` the report |
+| `#processor` | `rdfs:Resource`, `dct:conformsTo …/vocab/Processor`, placeholder `dcat:downloadURL`, SHA-256 |
+| `#augmenter`, `#augmentation-library` | as below, only with augmentation |
+| `#croissant`, `#provenance` | `dcat:Distribution`s, `dct:conformsTo` Croissant 1.1 / PROV-O, no checksum (rewritten at upload) |
+| `#activity` | `prov:Activity`: start/end, `prov:used` the raw dataset, a one-sentence account of the checks, `prov:wasAssociatedWith` `#software`, `#harness`, `#model` (`prov:SoftwareAgent`s) |
+
+- **hub: gap** — the parser takes the first `dcat:Dataset` and every
+  distribution in the graph; it must also understand `dct:source`, and the
+  processor could later become a distribution with the Processor profile
+  instead of an `rdfs:Resource`.
 
 Proposed additions:
 
@@ -200,6 +239,13 @@ Proposed additions:
 | runtime requirements, e.g. a `requirements.txt` resource | reproduce the processor environment | **gap** |
 
 ## 7. Change log
+
+- 2026-11-27: the record describes the AI-ready dataset only (no raw
+  distributions, identifiers, landing page or quality scores) and references
+  the raw dataset by URI; placeholder URLs for S3 hosting; `provenance.jsonld`
+  (PROV-O) replaces `provenance.json` and `source_files.json`; Croissant gets
+  `cr:FileSet`s for asset folders. New hub gap: follow `prov:wasDerivedFrom`
+  to download the raw data (§1).
 
 - 2026-11-26: noted the absolute record path in `dcat-ap-sources.json` (§1).
 

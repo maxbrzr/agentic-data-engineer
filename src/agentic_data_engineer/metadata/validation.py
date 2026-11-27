@@ -254,6 +254,10 @@ def test_croissant_file_objects(json_path: str | Path) -> None:
                     f"Distribution {item.get('@id', '<unknown>')!r} is missing "
                     f"fields: {missing}."
                 )
+            if not any(path.parent.glob(str(item["includes"]))):
+                raise ValueError(
+                    f"FileSet {item['@id']!r} matches no file: {item['includes']!r}."
+                )
         else:
             raise ValueError(
                 f"Distribution {item.get('@id', '<unknown>')!r} has unsupported "
@@ -265,6 +269,8 @@ def test_croissant_hashes_match_files(json_path: str | Path) -> None:
     """Require every declared SHA-256 hash to match its local file."""
     path, metadata = _load_croissant(json_path)
     for item in _distribution_entries(metadata):
+        if item.get("@type") == "cr:FileSet":
+            continue  # globs over many files; the processor check covers their bytes
         file_path = _local_distribution_path(path, item)
         if not file_path.is_file():
             raise ValueError(f"Distribution file does not exist: {file_path}.")

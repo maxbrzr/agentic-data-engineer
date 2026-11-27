@@ -1,8 +1,14 @@
 """Generate ``croissant.json`` for the train/test exports with Croissant Baker.
 
-Dataset-level fields (title, license, creators, ...) come from the DCAT-AP
-record; record sets come from the manifests. The result is validated with
-mlcroissant before it is accepted.
+Dataset-level fields (license, creators, ...) come from the raw DCAT-AP
+record; name, description and URL are those of the AI-ready dataset (see
+:mod:`agentic_data_engineer.publication`). Record sets come from the
+manifests; every asset folder below ``train/`` and ``test/`` is described as a
+``cr:FileSet``.
+
+The file is validated with mlcroissant while its ``contentUrl`` values are
+still relative (validation reads the local files); only then are they turned
+into the placeholder URLs that the upload replaces.
 """
 
 import json
@@ -20,6 +26,7 @@ from ..contracts import (
     MetadataGenerationResult,
     RetrievedDataset,
 )
+from ..publication import DATASET_URI, ai_ready_description, ai_ready_title, package_url
 from .validation import test_croissant_all
 
 BakerFactory = Callable[..., Any]
@@ -217,6 +224,49 @@ def _normalize_parquet_encoding(path: Path) -> None:
         path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
 
+_MEDIA_TYPES = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".bmp": "image/bmp",
+    ".tif": "image/tiff", ".tiff": "image/tiff", ".gif": "image/gif", ".webp": "image/webp",
+    ".wav": "audio/wav", ".flac": "audio/flac", ".mp3": "audio/mpeg", ".ogg": "audio/ogg",
+    ".csv": "text/csv", ".parquet": _MLCROISSANT_PARQUET_TYPE, ".npy": "application/x-npy",
+    ".json": "application/json", ".txt": "text/plain", ".pdf": "application/pdf",
+}
+
+
+def add_asset_file_sets(document: dict, output_dir: Path) -> None:
+    """Describe each asset folder (``train/images`` …) as one ``cr:FileSet`` per file type."""
+    groups: dict[tuple[str, str], list[Path]] = {}
+    for split in ("train", "test"):
+        root = output_dir / split
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                folder = path.relative_to(output_dir).parts[:2]
+                groups.setdefault(("/".join(folder), path.suffix.lower()), []).append(path)
+    distribution = document.setdefault("distribution", [])
+    for (folder, suffix), paths in sorted(groups.items()):
+        nested = any(len(p.relative_to(output_dir).parts) > 3 for p in paths)
+        pattern = f"{folder}/**/*{suffix}" if nested else f"{folder}/*{suffix}"
+        distribution.append({
+            "@type": "cr:FileSet",
+            "@id": f"{folder.replace('/', '-')}{suffix.replace('.', '-')}",
+            "name": folder,
+            "description": f"{len(paths)} {suffix or 'extension-less'} file(s) referenced by the manifests.",
+            "encodingFormat": _MEDIA_TYPES.get(suffix, "application/octet-stream"),
+            "includes": pattern,
+        })
+
+
+def publish_urls(document: dict) -> None:
+    """Turn relative ``contentUrl`` values into placeholder URLs and set the dataset URL."""
+    document["url"] = DATASET_URI
+    for item in document.get("distribution", []):
+        url = item.get("contentUrl")
+        if isinstance(url, str) and url and "://" not in url:
+            item["contentUrl"] = package_url(url)
+
+
 class CroissantBakerMetadataGenerator:
     """Generate deterministic Croissant metadata after agent processing."""
 
@@ -264,8 +314,8 @@ class CroissantBakerMetadataGenerator:
         generator = self._generator_factory(
             dataset_path=str(output_dir),
             includes=list(self.split_files),
-            name=metadata["name"],
-            description=metadata["description"],
+            name=ai_ready_title(metadata["name"]),
+            description=ai_ready_description(metadata["name"], metadata["description"]),
             url=metadata["url"],
             license=metadata["license"],
             citation=metadata["citation"],
@@ -281,7 +331,12 @@ class CroissantBakerMetadataGenerator:
         try:
             generator.save_metadata(str(temporary_path), validate=True)
             _normalize_parquet_encoding(temporary_path)
-            self._validator(temporary_path)
+            document = json.loads(temporary_path.read_text(encoding="utf-8"))
+            add_asset_file_sets(document, output_dir)
+            temporary_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+            self._validator(temporary_path)  # local, relative URLs
+            publish_urls(document)
+            temporary_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
             temporary_path.replace(final_path)
         finally:
             temporary_path.unlink(missing_ok=True)

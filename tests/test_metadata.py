@@ -58,6 +58,8 @@ class CroissantBakerMetadataGeneratorTests(unittest.TestCase):
                 "feature,target\n3.5,0\n4.5,1\n",
                 encoding="utf-8",
             )
+            (output_dir / "train" / "images").mkdir(parents=True)
+            (output_dir / "train" / "images" / "a.png").write_bytes(b"png")
             spec = DatasetSpec(
                 key="test",
                 title="Fallback title",
@@ -77,17 +79,27 @@ class CroissantBakerMetadataGeneratorTests(unittest.TestCase):
             self.assertEqual("croissant-baker", result.generator)
             self.assertEqual(output_dir / "croissant.json", result.path)
             generated = json.loads(result.path.read_text(encoding="utf-8"))
-            self.assertEqual("Test Dataset", generated["name"])
+            self.assertEqual("Test Dataset (AI-ready)", generated["name"])
+            self.assertIn("A test dataset with prepared ML splits.", generated["description"])
             self.assertEqual(
                 "https://creativecommons.org/licenses/by/4.0/",
                 generated["license"],
             )
             self.assertEqual(
-                {"train.csv", "test.csv"},
+                {"train.csv", "test.csv", "train/images"},
                 {
                     distribution["name"]
                     for distribution in generated["distribution"]
                 },
+            )
+            # Placeholders, replaced at upload; the file validated with local paths.
+            self.assertEqual("https://ade.invalid/dataset", generated["url"])
+            urls = {d["name"]: d.get("contentUrl") for d in generated["distribution"]}
+            self.assertEqual("https://ade.invalid/package/train.csv", urls["train.csv"])
+            [file_set] = [d for d in generated["distribution"] if d["@type"] == "cr:FileSet"]
+            self.assertEqual(
+                {"name": "train/images", "includes": "train/images/*.png", "encodingFormat": "image/png"},
+                {key: file_set[key] for key in ("name", "includes", "encodingFormat")},
             )
             self.assertEqual(
                 {"train", "test"},

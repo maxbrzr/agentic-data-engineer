@@ -77,7 +77,7 @@ if the configs drift.
 dataset → dcat-ap-hub download → metadata preflight
   → agent in Docker sandbox: processor.py, train/test, report.md (+ augment.py)
   → host checks (failures go back into the same agent session)
-  → isolated re-run of process()/augment() → package → croissant.json + provenance.json
+  → isolated re-run of process()/augment() → package → croissant.json, DCAT-AP record, provenance.jsonld
 ```
 
 - **Sandbox:**
@@ -142,22 +142,30 @@ output/<example>/runs/<time>__<provider>__<model>__<id>/
 ├── train.csv  test.csv     # or .parquet; assets in train/ and test/
 ├── report.md               # the agent's decisions
 ├── augment.py  train_augmented.csv  augmentation.csv   # only with --augment
-├── croissant.json  provenance.json
-├── data/                   # AI-ready package: record, processor.py (+ augment.py, ade_augment/)
+├── croissant.json          # Croissant 1.1: manifests, record sets, asset FileSets
+├── provenance.jsonld       # PROV-O: activity, agents, every run and raw file with its hash
+├── data/                   # AI-ready package: DCAT-AP record, processor.py (+ augment.py, ade_augment/)
 ├── scratch/                # anything else the agent left behind
 └── agent.log  agent_transcript.md
 ```
 
-`provenance.json` records:
-- harness, model and run IDs, plus a hash for every artifact;
-- every host-check round;
-- the processor-check result;
-- the raw files with their download URLs.
+**Metadata for the catalog.** `data/dcat-ap-metadata.jsonld` is a DCAT-AP
+record of the AI-ready dataset: its own title and description, the raw
+record's license, keywords, themes and creators, `prov:wasDerivedFrom` and
+`dct:source` the raw dataset (by URI; the raw files stay its distributions),
+a short `prov:wasGeneratedBy` activity (times, harness, model, checks), the
+processor as an `rdfs:Resource` with the hub's profile, and `croissant.json`
+and `provenance.jsonld` as distributions. The full account of the run is
+`provenance.jsonld`: one graph with the activity (options, every host-check
+round, the processor check), the agents and one entity per run file and per
+raw file, each with its SHA-256 and origin.
 
-`data/` holds only the new files. Its record keeps the raw distributions, so a
-consumer downloads the raw data through dcat-ap-hub
-([docs/dcat-ap-hub-interface.md](docs/dcat-ap-hub-interface.md) tracks what
-the hub still needs).
+Files will be hosted on S3, so every hosting-dependent URL in the three files
+is a placeholder (`https://ade.invalid/package/…`, `https://ade.invalid/dataset`)
+that the upload step replaces ([docs/publish-to-s3.md](docs/publish-to-s3.md),
+not implemented yet). [docs/dcat-ap-hub-interface.md](docs/dcat-ap-hub-interface.md)
+tracks what dcat-ap-hub still needs, e.g. following `prov:wasDerivedFrom` to
+download the raw data.
 
 ## Development
 
@@ -173,4 +181,5 @@ Further docs:
 - [MCP server](mcp_server/README.md)
 - [dcat-ap-hub interface](docs/dcat-ap-hub-interface.md)
 - [OpenCode 2 (open feature)](docs/opencode-v2.md)
+- [Publishing to S3 (open feature)](docs/publish-to-s3.md)
 - [consolidation notes](docs/consolidation-main-multimodal.md)
