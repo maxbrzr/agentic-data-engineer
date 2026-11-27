@@ -18,6 +18,11 @@ def process(data_dir, output_dir):
 """
 
 
+def _files(folder: Path) -> dict:
+    """Package files as the pipeline passes them: name -> file or folder."""
+    return {path.name: path for path in folder.iterdir()}
+
+
 class FakeContainer:
     """Simulates the container by writing processed/ files into the package."""
 
@@ -54,7 +59,7 @@ class DockerProcessorCheckerTests(unittest.TestCase):
 
     def test_runs_isolated_compose_service_and_reports_hashes(self):
         container = FakeContainer()
-        result = DockerProcessorChecker(ROOT, command_runner=container).check(self.package, self.expected)
+        result = DockerProcessorChecker(ROOT, command_runner=container).check(_files(self.package), self.expected)
 
         [(command, kwargs)] = container.calls
         self.assertEqual(
@@ -68,13 +73,13 @@ class DockerProcessorCheckerTests(unittest.TestCase):
     def test_image_is_built_only_by_the_first_successful_check(self):
         container = FakeContainer()
         checker = DockerProcessorChecker(ROOT, command_runner=container)
-        checker.check(self.package, self.expected)
-        checker.check(self.package, self.expected)
+        checker.check(_files(self.package), self.expected)
+        checker.check(_files(self.package), self.expected)
         first, second = (command for command, _ in container.calls)
         self.assertIn("--build", first)
         self.assertNotIn("--build", second)
         # The temporary dataset view is removed again.
-        self.assertFalse((self.package.parent / ".processor-check").exists())
+        self.assertFalse((self.package / ".processor-check").exists())
 
     def test_raw_files_and_package_are_combined(self):
         raw = self.root / "raw"
@@ -84,7 +89,7 @@ class DockerProcessorCheckerTests(unittest.TestCase):
         (self.package / "dcat-ap-metadata.jsonld").write_text("draft record")
         container = FakeContainer()
         DockerProcessorChecker(ROOT, command_runner=container).check(
-            self.package, self.expected, raw_dir=raw
+            _files(self.package), self.expected, raw_dir=raw
         )
         self.assertEqual(
             ["big.wav", "dcat-ap-metadata.jsonld", "processor.py", "raw.csv"],
@@ -94,17 +99,17 @@ class DockerProcessorCheckerTests(unittest.TestCase):
     def test_rejects_outputs_that_differ(self):
         container = FakeContainer({"train.csv": "a\n", "test.csv": "different\n"})
         with self.assertRaisesRegex(ValueError, "does not reproduce the exported test.csv"):
-            DockerProcessorChecker(ROOT, command_runner=container).check(self.package, self.expected)
-        self.assertFalse((self.package.parent / ".processor-check").exists())
+            DockerProcessorChecker(ROOT, command_runner=container).check(_files(self.package), self.expected)
+        self.assertFalse((self.package / ".processor-check").exists())
 
     def test_rejects_missing_outputs_and_failures(self):
         with self.assertRaisesRegex(ValueError, "did not write test.csv"):
             DockerProcessorChecker(ROOT, command_runner=FakeContainer({"train.csv": "a\n"})).check(
-                self.package, self.expected
+                _files(self.package), self.expected
             )
         with self.assertRaisesRegex(ValueError, "failed when re-run in isolation.*exit 1"):
             DockerProcessorChecker(ROOT, command_runner=FakeContainer(returncode=1)).check(
-                self.package, self.expected
+                _files(self.package), self.expected
             )
 
 
@@ -114,11 +119,11 @@ class DockerProcessorCheckerIntegrationTests(DockerProcessorCheckerTests):
 
     def test_real_container_reproduces_and_detects_changes(self):
         checker = DockerProcessorChecker(ROOT)
-        checker.check(self.package, self.expected)
+        checker.check(_files(self.package), self.expected)
 
         self.expected["test.csv"].write_text("changed\n")
         with self.assertRaisesRegex(ValueError, "does not reproduce"):
-            checker.check(self.package, self.expected)
+            checker.check(_files(self.package), self.expected)
 
 
 IMAGE_PROCESSOR = """
@@ -193,7 +198,7 @@ class DockerAugmentIntegrationTests(unittest.TestCase):
             names = ("train.csv", "test.csv", "train_augmented.csv", "augmentation.csv")
             expected = {name: run / name for name in names}
 
-            result = DockerProcessorChecker(ROOT).check(package, expected)
+            result = DockerProcessorChecker(ROOT).check(_files(package), expected)
             self.assertEqual(sorted(names), sorted(result.sha256))
 
 
@@ -265,7 +270,7 @@ class DockerTabularAugmentIntegrationTests(unittest.TestCase):
             raw.mkdir()
             shutil.move(str(package / "raw.csv"), raw / "raw.csv")
             result = DockerProcessorChecker(ROOT).check(
-                package, {n: run / n for n in names}, raw_dir=raw
+                _files(package), {n: run / n for n in names}, raw_dir=raw
             )
             self.assertFalse((raw / "processed").exists())
             self.assertEqual(sorted(names), sorted(result.sha256))
@@ -345,5 +350,5 @@ class DockerAudioAugmentIntegrationTests(unittest.TestCase):
             load(package / "processor.py", "process")(package, run)
             load(package / "augment.py", "augment")(run)
             names = ("train.csv", "test.csv", "train_augmented.csv", "augmentation.csv")
-            result = DockerProcessorChecker(ROOT).check(package, {n: run / n for n in names})
+            result = DockerProcessorChecker(ROOT).check(_files(package), {n: run / n for n in names})
             self.assertEqual(sorted(names), sorted(result.sha256))

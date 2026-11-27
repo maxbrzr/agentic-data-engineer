@@ -153,11 +153,11 @@ class HubContractTests(unittest.TestCase):
 
     def test_draft_record_declares_processor_with_hub_profile(self):
         _, output_dir = self._run_fake_agent()
-        draft = json.loads((output_dir / "package" / "dcat-ap-metadata.jsonld").read_text())
+        draft = json.loads((output_dir / "dcat-ap-metadata.jsonld").read_text())
         [processor] = [n for n in draft["@graph"] if n.get("@id", "").endswith("#processor")]
         self.assertEqual({"@id": PROCESSOR_PROFILE_URI}, processor["dct:conformsTo"])
         self.assertEqual(
-            {"@id": "https://ade.invalid/run/package/processor.py"}, processor["dcat:downloadURL"]
+            {"@id": "https://ade.invalid/run/processor.py"}, processor["dcat:downloadURL"]
         )
         # The raw files are no longer distributions of the AI-ready record.
         self.assertFalse(
@@ -174,16 +174,14 @@ class HubContractTests(unittest.TestCase):
 
     def test_run_package_processes_locally(self):
         retrieved, output_dir = self._run_fake_agent()
-        # The package holds only the new files; with the raw files next to it
-        # (as a consumer's download would have them) it is a hub dataset folder.
-        self.assertEqual(
-            {"processor.py", "dcat-ap-metadata.jsonld"},
-            {path.name for path in (output_dir / "package").iterdir()},
-        )
+        # The package files (top level of the run) next to the raw files, as a
+        # consumer's download would have them, make a hub dataset folder.
+        package = DataEngineeringPipeline.package_files(output_dir)
+        self.assertEqual({"processor.py"}, set(package))
         folder = self.root / "consumer-local"
         shutil.copytree(retrieved.data_dir, folder)
-        for path in (output_dir / "package").iterdir():
-            shutil.copy2(path, folder / path.name)
+        for name, path in {**package, "dcat-ap-metadata.jsonld": output_dir / "dcat-ap-metadata.jsonld"}.items():
+            shutil.copy2(path, folder / name)
 
         ds = Dataset.from_directory(folder)
         ds.process(verbose=False)
@@ -210,7 +208,7 @@ class HubContractTests(unittest.TestCase):
         # Publishing = uploading the run's files and replacing the placeholders.
         base = f"{self.base}/ai-ready/"
         hosted = self.remote / "ai-ready"
-        for relative in ("package/processor.py", "package/dcat-ap-metadata.jsonld", "provenance.jsonld"):
+        for relative in ("processor.py", "dcat-ap-metadata.jsonld", "provenance.jsonld"):
             target = hosted / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             text = (output_dir / relative).read_text()
@@ -218,7 +216,7 @@ class HubContractTests(unittest.TestCase):
             text = text.replace("https://ade.invalid/dataset", base + "dataset")
             target.write_text(text)
 
-        ds = Dataset.from_url(f"{base}package/dcat-ap-metadata.jsonld")
+        ds = Dataset.from_url(f"{base}dcat-ap-metadata.jsonld")
         self.assertEqual("Pump: Sensor/Data (AI-ready)", ds.title)
         self.assertEqual(["https://piveau.io/set/data/pump-sensor-data"], ds._meta.derived_from)
         package = ds.download(data_dir=self.root / "consumer", verbose=False)

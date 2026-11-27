@@ -11,23 +11,27 @@ state of dcat-ap-hub (checked against the local checkout `../dcat-ap-hub`).
 
 ## 1. The dataset package
 
-After a successful run, ADE writes `output/<key>/runs/<run>/package/`. It holds
-**only the new files**; the raw files are not copied. The record describes the
-AI-ready dataset only and references the raw dataset by URI
-(`prov:wasDerivedFrom` and `dct:source`); the raw files are the raw record's
-distributions, not this record's (§6):
+The package is a set of files at the top level of the run folder
+`output/<key>/runs/<run>/`, not a folder of its own. It holds **only the new
+files**; the raw files are not copied. The record describes the AI-ready
+dataset only and references the raw dataset by URI (`prov:wasDerivedFrom` and
+`dct:source`); the raw files are the raw record's distributions, not this
+record's (§6):
 
 ```text
-package/
+<run>/
 ├── dcat-ap-metadata.jsonld                  # record of the AI-ready dataset
 ├── processor.py                             # required: process(data_dir, output_dir)
 ├── augment.py                               # optional: augment(split_dir)
 └── ade_augment/                             # vendored library, only with augment.py
 ```
 
-The run folder is published as a whole (S3, see `docs/publish-to-s3.md`):
-`package/`, `croissant.json`, `provenance.jsonld`, `report.md` and, if hosted, the
-exports. Every URL in the metadata is a placeholder below
+A consumer downloads the files the record links to (processor, augmenter,
+Croissant, provenance), each by its own URL, and puts the processor and
+augmenter next to the raw files; how the run folder is laid out on the host
+does not matter to it. The run folder is published as a whole (S3, see
+`docs/publish-to-s3.md`): these files, `croissant.json`, `provenance.jsonld`,
+`report.md` and, if hosted, the exports. Every URL in the metadata is a placeholder below
 `https://ade.invalid/run/` + run-relative path (files) or `https://ade.invalid/dataset`
 (the dataset URI); the upload replaces them.
 
@@ -64,7 +68,7 @@ processed/
 - **hub: gap** — `Dataset.from_directory(<package>)` on a local package (no raw
   files yet) does not download the record's distributions into it;
   `download()` skips because the folder exists. Needed: download missing
-  distributions into a package folder (published packages already work via
+  distributions into a local package folder (published packages already work via
   `Dataset.from_url`).
 
 - **hub: gap** — `Dataset.from_file(path).download()` writes the record's

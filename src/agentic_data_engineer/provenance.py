@@ -36,8 +36,6 @@ from .publication import (
 )
 
 PROVENANCE_NAME = "provenance.jsonld"
-# The publishable package inside a run folder (record, processor.py …).
-PACKAGE_DIR_NAME = "package"
 
 
 def json_literal(value: Any) -> dict:
@@ -194,8 +192,20 @@ def _camel(name: str) -> str:
     return head + "".join(part.capitalize() for part in rest)
 
 
-def run_files(output_dir: Path, deliverables: Sequence[str], *, logs: Sequence[str], metadata: Sequence[str]) -> dict[str, str]:
-    """Run-relative paths of the files provenance covers, mapped to their producer."""
+def run_files(
+    output_dir: Path,
+    deliverables: Sequence[str],
+    *,
+    logs: Sequence[str],
+    metadata: Sequence[str],
+    host: Sequence[str] = (),
+) -> dict[str, str]:
+    """
+    Run-relative paths of the files provenance covers, mapped to their producer.
+
+    ``host`` names files or folders the host wrote (the record, the vendored
+    library); folders are listed file by file.
+    """
     output_dir = Path(output_dir)
     files: dict[str, str] = {}
     for name in deliverables:
@@ -205,10 +215,12 @@ def run_files(output_dir: Path, deliverables: Sequence[str], *, logs: Sequence[s
         for path in sorted((output_dir / split).rglob("*")) if (output_dir / split).is_dir() else []:
             if path.is_file():
                 files[path.relative_to(output_dir).as_posix()] = "agent"
-    package = output_dir / PACKAGE_DIR_NAME
-    for path in sorted(package.rglob("*")) if package.is_dir() else []:
-        if path.is_file():
-            files[path.relative_to(output_dir).as_posix()] = "host"
+    for name in host:
+        target = output_dir / name
+        paths = sorted(target.rglob("*")) if target.is_dir() else [target]
+        for path in paths:
+            if path.is_file():
+                files[path.relative_to(output_dir).as_posix()] = "host"
     for name in logs:
         if (output_dir / name).is_file():
             files[name] = "harness"

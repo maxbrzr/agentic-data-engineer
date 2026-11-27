@@ -5,7 +5,7 @@ the dataset are only known at upload. Every such URL is therefore written as
 an absolute URL below a reserved placeholder:
 
 - ``RUN_BASE`` + run-relative path for every published file
-  (``https://ade.invalid/run/package/processor.py``);
+  (``https://ade.invalid/run/processor.py``);
 - ``DATASET_URI`` (plus ``#fragment`` for its parts) for the dataset itself.
 
 ``.invalid`` never resolves (RFC 2606), so the files validate as they are and
@@ -14,7 +14,7 @@ see docs/publish-to-s3.md) replaces both prefixes in ``croissant.json``,
 ``provenance.jsonld`` and the record, and refuses to finish while any
 ``ade.invalid`` is left.
 
-The record (``package/dcat-ap-metadata.jsonld``) describes the new dataset only:
+The record (``dcat-ap-metadata.jsonld``) describes the new dataset only:
 
 - own title, description, version and dates; the raw record's keywords, themes,
   license, access rights and creators (with their nodes);
@@ -202,8 +202,8 @@ def build_dataset_record(
     The DCAT-AP record of the AI-ready dataset (see the module docstring).
 
     ``files`` maps run-relative paths of the published package files to local
-    paths: ``package/processor.py`` (required), ``package/augment.py`` and
-    ``package/ade_augment/`` (with augmentation), ``croissant.json``,
+    paths: ``processor.py`` (required), ``augment.py`` and
+    ``ade_augment/`` (with augmentation), ``croissant.json``,
     ``provenance.jsonld`` and ``report.md``. The processor and augmenter get
     checksums; the metadata files are rewritten at upload, so theirs are not
     fixed yet. ``activity`` holds ``started``/``ended`` (ISO times),
@@ -229,7 +229,7 @@ def build_dataset_record(
     graph: list[dict] = [dataset]
     relations, distributions = [], []
 
-    processor = files["package/processor.py"]
+    processor = files["processor.py"]
     graph.append({
         "@id": dataset_part("processor"),
         "@type": "rdfs:Resource",
@@ -237,12 +237,12 @@ def build_dataset_record(
         "dct:description": "process(data_dir, output_dir) turns the raw files of the source dataset into the train/test split.",
         "dct:format": "text/x-python",
         "dct:conformsTo": {"@id": PROCESSOR_PROFILE_URI},
-        "dcat:downloadURL": {"@id": published_url("package/processor.py")},
+        "dcat:downloadURL": {"@id": published_url("processor.py")},
         "spdx:checksum": sha256_checksum(file_sha256(processor)),
     })
     relations.append({"@id": dataset_part("processor")})
 
-    if "package/augment.py" in files:
+    if "augment.py" in files:
         graph.append({
             "@id": dataset_part("augmenter"),
             "@type": "rdfs:Resource",
@@ -250,8 +250,8 @@ def build_dataset_record(
             "dct:description": "augment(split_dir) adds train_augmented and augmentation.csv after process().",
             "dct:format": "text/x-python",
             "dct:conformsTo": {"@id": VOCAB + "Augmenter"},
-            "dcat:downloadURL": {"@id": published_url("package/augment.py")},
-            "spdx:checksum": sha256_checksum(file_sha256(files["package/augment.py"])),
+            "dcat:downloadURL": {"@id": published_url("augment.py")},
+            "spdx:checksum": sha256_checksum(file_sha256(files["augment.py"])),
             "dct:requires": {"@id": dataset_part("augmentation-library")},
         })
         graph.append({
@@ -259,7 +259,7 @@ def build_dataset_record(
             "@type": "rdfs:Resource",
             "dct:title": "ade_augment",
             "dct:conformsTo": {"@id": VOCAB + "AugmentationLibrary"},
-            "dcat:downloadURL": {"@id": published_url("package/ade_augment/")},
+            "dcat:downloadURL": {"@id": published_url("ade_augment/")},
             "dcat:version": str(activity.get("augmentation_library_version", "")),
         })
         relations.append({"@id": dataset_part("augmenter")})

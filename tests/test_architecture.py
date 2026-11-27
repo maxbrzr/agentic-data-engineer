@@ -71,7 +71,7 @@ class FakeHarness:
 
     def run(self, request, model):
         self.calls.append((request, model))
-        self.saw_data_copy = (request.output_dir / "package").exists()
+        self.saw_data_copy = (request.output_dir / "ade_augment").exists()
         artifact = request.output_dir / "processor.py"
         artifact.write_text(
             "def process(data_dir, output_dir):\n    pass\n", encoding="utf-8"
@@ -460,10 +460,14 @@ class PipelineArchitectureTests(unittest.TestCase):
             self.assertEqual(
                 "fake-metadata", nodes["https://ade.invalid/dataset#metadata-generator"]["foaf:name"]
             )
-            self.assertIn("https://ade.invalid/run/package/processor.py", nodes)
+            self.assertIn("https://ade.invalid/run/processor.py", nodes)
+            self.assertEqual("host", nodes["https://ade.invalid/run/dcat-ap-metadata.jsonld"]["hammerhai:producer"])
+            # No package folder: one copy of every file at the run's top level.
+            self.assertFalse((request.output_dir / "package").exists())
+            self.assertFalse((request.output_dir / "data").exists())
             self.assertFalse(harness.saw_data_copy)
-            # The raw data is recorded in place, not copied into the package.
-            self.assertFalse((request.output_dir / "package" / "raw.csv").exists())
+            # The raw data is recorded in place, not copied into the run.
+            self.assertFalse((request.output_dir / "raw.csv").exists())
             self.assertFalse((request.output_dir / "source_files.json").exists())
             raw = request.dataset.data_dir / "raw.csv"
             raw_node = nodes["https://ade.invalid/dataset#source/raw.csv"]
@@ -480,11 +484,7 @@ class PipelineArchitectureTests(unittest.TestCase):
             self.assertIsNone(raw_data["sources_manifest"])
             self.assertEqual(["raw.csv"], raw_data["unrecorded"])
             package = activity_detail(provenance, "dataset_package")
-            self.assertEqual("package/processor.py", package["processor"]["path"])
-            self.assertEqual(
-                (request.output_dir / "processor.py").read_bytes(),
-                (request.output_dir / "package" / "processor.py").read_bytes(),
-            )
+            self.assertEqual("processor.py", package["processor"]["path"])
             self.assertEqual(
                 {
                     "checker": "fake-processor-check",
@@ -496,7 +496,7 @@ class PipelineArchitectureTests(unittest.TestCase):
             )
             # Record of the AI-ready dataset: its own node, the raw one only by URI.
             record = json.loads(
-                (request.output_dir / "package" / "dcat-ap-metadata.jsonld").read_text(encoding="utf-8")
+                (request.output_dir / "dcat-ap-metadata.jsonld").read_text(encoding="utf-8")
             )
             graph = {node["@id"]: node for node in record["@graph"]}
             dataset_node = graph["https://ade.invalid/dataset"]
@@ -509,7 +509,7 @@ class PipelineArchitectureTests(unittest.TestCase):
             self.assertEqual([{"@id": processor_node["@id"]}], dataset_node["dct:relation"])
             self.assertEqual("rdfs:Resource", processor_node["@type"])
             self.assertEqual(
-                {"@id": "https://ade.invalid/run/package/processor.py"}, processor_node["dcat:downloadURL"]
+                {"@id": "https://ade.invalid/run/processor.py"}, processor_node["dcat:downloadURL"]
             )
             self.assertEqual(
                 {"@id": "https://data.hammerhai.eu/vocab/Processor"}, processor_node["dct:conformsTo"]
@@ -623,7 +623,7 @@ class PipelineArchitectureTests(unittest.TestCase):
             provenance = json.loads(result.provenance_path.read_text(encoding="utf-8"))
             package = activity_detail(provenance, "dataset_package")
             self.assertEqual(2, package["processor_check"]["assets_reproduced"])
-            data = result.provenance_path.parent / "package"
+            data = result.provenance_path.parent
             self.assertTrue((data / "augment.py").is_file())
             self.assertTrue((data / "ade_augment" / "__init__.py").is_file())
             self.assertFalse(list((data / "ade_augment").rglob("__pycache__")))
@@ -634,10 +634,10 @@ class PipelineArchitectureTests(unittest.TestCase):
             )
             dataset = next(n for n in record["@graph"] if n["@id"] == "https://ade.invalid/dataset")
             self.assertIn({"@id": "https://ade.invalid/dataset#augmenter"}, dataset["dct:relation"])
-            self.assertEqual("package/augment.py", package["augmenter"]["path"])
-            self.assertIn("package/ade_augment/_core.py", package["augmentation_library"]["files"])
+            self.assertEqual("augment.py", package["augmenter"]["path"])
+            self.assertIn("ade_augment/_core.py", package["augmentation_library"]["files"])
             nodes = nodes_by_id(provenance)
-            for name in ("augment.py", "train_augmented.csv", "augmentation.csv", "package/augment.py"):
+            for name in ("augment.py", "train_augmented.csv", "augmentation.csv", "ade_augment/_core.py"):
                 self.assertIn(f"https://ade.invalid/run/{name}", nodes)
             self.assertTrue(activity_detail(provenance, "options")["data_augmentation"])
 

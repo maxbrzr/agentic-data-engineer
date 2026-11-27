@@ -19,7 +19,7 @@ import ade_augment
 
 from .augment_check import check_augment_script
 from .report_check import check_report
-from .provenance import PACKAGE_DIR_NAME, PROVENANCE_NAME, build_provenance, run_files, write_provenance
+from .provenance import PROVENANCE_NAME, build_provenance, run_files, write_provenance
 from .publication import build_dataset_record
 from .augmentation_output import (
     AUGMENTATION_PREVIEW_NAME,
@@ -297,7 +297,7 @@ class DataEngineeringPipeline:
         expected += _split_assets(output_dir)
         try:
             check = self.processor_checker.check(
-                output_dir / PACKAGE_DIR_NAME,
+                self.package_files(output_dir, augmentation=augmentation),
                 {name: output_dir / name for name in expected},
                 raw_dir=retrieved.data_dir,
             )
@@ -445,8 +445,9 @@ class DataEngineeringPipeline:
             AUGMENTATION_PREVIEW_NAME,
             AGENT_LOG_NAME,
             AGENT_TRANSCRIPT_NAME,
-            PACKAGE_DIR_NAME,
             SCRATCH_DIR_NAME,
+            DATASET_METADATA_NAME,
+            AUGMENT_LIBRARY_DIR,
             "croissant.json",
             PROVENANCE_NAME,
         }
@@ -523,31 +524,36 @@ class DataEngineeringPipeline:
         augmentation: bool = False,
     ) -> dict:
         """
-        Write the AI-ready package to <output_dir>/package: only the new files.
+        Prepare the package files at the run folder's top level; returns their hashes.
 
-        Holds a copy of processor.py and, with augmentation, augment.py and a
-        copy of the ade_augment library. The raw files are not copied: a
-        consumer downloads them through the raw dataset the record points to.
-        The record itself is written at the end of the run
-        (:meth:`write_dataset_record`), once Croissant and the checks are done.
-        ``spec`` and ``raw_dir`` are accepted for symmetry with the record.
+        The package is what a consumer puts next to the raw files: processor.py
+        and, with augmentation, augment.py and a vendored copy of the
+        ade_augment library (``ade_augment/``, written here). The raw files are
+        not copied: a consumer downloads them through the raw dataset the record
+        points to. The record itself is written at the end of the run
+        (:meth:`write_dataset_record`). ``spec`` and ``raw_dir`` are accepted for
+        symmetry with the record.
         """
-        data_dir = output_dir / PACKAGE_DIR_NAME
-        shutil.rmtree(data_dir, ignore_errors=True)
-        data_dir.mkdir()
-        processor = data_dir / PROCESSOR_FILENAME
-        shutil.copy2(output_dir / PROCESSOR_FILENAME, processor)
         package: dict = {
             "processor": {
-                "path": f"{PACKAGE_DIR_NAME}/{processor.name}",
-                "sha256": cls._sha256(processor),
+                "path": PROCESSOR_FILENAME,
+                "sha256": cls._sha256(output_dir / PROCESSOR_FILENAME),
             },
         }
+        library = output_dir / AUGMENT_LIBRARY_DIR
+        shutil.rmtree(library, ignore_errors=True)
         if augmentation:
-            package["augmenter"], package["augmentation_library"] = cls._package_augmenter(
-                output_dir, data_dir
-            )
+            package["augmenter"], package["augmentation_library"] = cls._package_augmenter(output_dir)
         return package
+
+    @staticmethod
+    def package_files(output_dir: Path, *, augmentation: bool = False) -> dict[str, Path]:
+        """Names and run-folder paths of the package files (what goes next to the raw files)."""
+        files = {PROCESSOR_FILENAME: output_dir / PROCESSOR_FILENAME}
+        if augmentation:
+            files[AUGMENT_FILENAME] = output_dir / AUGMENT_FILENAME
+            files[AUGMENT_LIBRARY_DIR] = output_dir / AUGMENT_LIBRARY_DIR
+        return files
 
     @classmethod
     def write_dataset_record(
@@ -559,7 +565,7 @@ class DataEngineeringPipeline:
         activity: dict | None = None,
     ) -> str:
         """
-        Write ``package/dcat-ap-metadata.jsonld`` for the AI-ready dataset; returns the raw dataset URI.
+        Write ``dcat-ap-metadata.jsonld`` for the AI-ready dataset; returns the raw dataset URI.
 
         Built from the raw record next to the raw data (see
         :mod:`agentic_data_engineer.publication`). Package files that exist are
@@ -583,14 +589,10 @@ class DataEngineeringPipeline:
             "description": "",
             **(activity or {}),
         }
-        data_dir = output_dir / PACKAGE_DIR_NAME
-        files = {
-            f"{PACKAGE_DIR_NAME}/{path.relative_to(data_dir).as_posix()}": path
-            for path in sorted(data_dir.rglob("*"))
-            if path.is_file()
-        }
-        if (data_dir / AUGMENT_LIBRARY_DIR).is_dir():
-            files[f"{PACKAGE_DIR_NAME}/{AUGMENT_LIBRARY_DIR}/"] = data_dir / AUGMENT_LIBRARY_DIR
+        files = {PROCESSOR_FILENAME: output_dir / PROCESSOR_FILENAME}
+        if augmentation and (output_dir / AUGMENT_FILENAME).is_file():
+            files[AUGMENT_FILENAME] = output_dir / AUGMENT_FILENAME
+            files[f"{AUGMENT_LIBRARY_DIR}/"] = output_dir / AUGMENT_LIBRARY_DIR
             activity.setdefault("augmentation_library_version", ade_augment.__version__)
         for name in ("croissant.json", AGENT_REPORT_NAME):
             if (output_dir / name).is_file():
@@ -604,7 +606,7 @@ class DataEngineeringPipeline:
             activity=activity,
             issued=now[:10],
         )
-        metadata_path = data_dir / DATASET_METADATA_NAME
+        metadata_path = output_dir / DATASET_METADATA_NAME
         metadata_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         return next(
             node["dct:source"]["@id"] for node in document["@graph"] if "dct:source" in node
@@ -632,25 +634,22 @@ class DataEngineeringPipeline:
         }
 
     @classmethod
-    def _package_augmenter(cls, output_dir: Path, data_dir: Path) -> tuple[dict, dict]:
-        """Copy augment.py and vendor the ade_augment library next to it."""
-        augmenter = data_dir / AUGMENT_FILENAME
-        shutil.copy2(output_dir / AUGMENT_FILENAME, augmenter)
-        library = data_dir / AUGMENT_LIBRARY_DIR
-        shutil.rmtree(library, ignore_errors=True)
+    def _package_augmenter(cls, output_dir: Path) -> tuple[dict, dict]:
+        """Vendor the ade_augment library next to augment.py; returns both descriptions."""
+        library = output_dir / AUGMENT_LIBRARY_DIR
         shutil.copytree(
             Path(ade_augment.__file__).resolve().parent,
             library,
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
         files = {
-            str(path.relative_to(output_dir)): cls._sha256(path)
+            path.relative_to(output_dir).as_posix(): cls._sha256(path)
             for path in sorted(library.rglob("*"))
             if path.is_file()
         }
         return (
-            {"path": f"{PACKAGE_DIR_NAME}/{AUGMENT_FILENAME}", "sha256": cls._sha256(augmenter)},
-            {"path": f"{PACKAGE_DIR_NAME}/{AUGMENT_LIBRARY_DIR}", "version": ade_augment.__version__, "files": files},
+            {"path": AUGMENT_FILENAME, "sha256": cls._sha256(output_dir / AUGMENT_FILENAME)},
+            {"path": AUGMENT_LIBRARY_DIR, "version": ade_augment.__version__, "files": files},
         )
 
     def _write_provenance(
@@ -682,6 +681,7 @@ class DataEngineeringPipeline:
             deliverables,
             logs=(AGENT_LOG_NAME, AGENT_TRANSCRIPT_NAME),
             metadata=("croissant.json",),
+            host=(DATASET_METADATA_NAME, AUGMENT_LIBRARY_DIR),
         )
         document = build_provenance(
             output_dir=path.parent,

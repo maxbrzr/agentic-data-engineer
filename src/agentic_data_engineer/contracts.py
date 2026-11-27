@@ -226,7 +226,7 @@ class ProcessorCheckResult:
 
 @runtime_checkable
 class ProcessorChecker(Protocol):
-    """Port that re-runs processor.py in a packaged dataset folder, isolated from the host."""
+    """Port that re-runs processor.py on the raw files plus the package files, isolated from the host."""
 
     @property
     def name(self) -> str:
@@ -235,12 +235,17 @@ class ProcessorChecker(Protocol):
 
     def check(
         self,
-        package_dir: Path,
+        package_files: Mapping[str, Path],
         expected: Mapping[str, Path],
         *,
         raw_dir: Path | None = None,
     ) -> ProcessorCheckResult:
-        """Run the processor on raw_dir + package_dir; raise unless every expected file is reproduced."""
+        """
+        Run the processor on raw_dir + package files; raise unless every expected file is reproduced.
+
+        ``package_files`` maps names in the dataset folder (``processor.py``,
+        ``augment.py``, ``ade_augment``) to files or folders in the run folder.
+        """
         ...
 
 

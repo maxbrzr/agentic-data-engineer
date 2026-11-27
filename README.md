@@ -142,14 +142,15 @@ output/<example>/runs/<time>__<provider>__<model>__<id>/
 ├── train.csv  test.csv     # or .parquet; assets in train/ and test/
 ├── report.md               # the agent's decisions
 ├── augment.py  train_augmented.csv  augmentation.csv   # only with --augment
+├── dcat-ap-metadata.jsonld # DCAT-AP record of the AI-ready dataset (for the catalog)
 ├── croissant.json          # Croissant 1.1: manifests, record sets, asset FileSets
 ├── provenance.jsonld       # PROV-O: activity, agents, every run and raw file with its hash
-├── package/                # publishable package: DCAT-AP record, processor.py (+ augment.py, ade_augment/)
+├── ade_augment/            # vendored augmentation library, only with --augment
 ├── scratch/                # anything else the agent left behind
 └── agent.log  agent_transcript.md
 ```
 
-**Metadata for the catalog.** `package/dcat-ap-metadata.jsonld` is a DCAT-AP
+**Metadata for the catalog.** `dcat-ap-metadata.jsonld` is a DCAT-AP
 record of the AI-ready dataset: its own title and description, the raw
 record's license, keywords, themes and creators, `prov:wasDerivedFrom` and
 `dct:source` the raw dataset (by URI; the raw files stay its distributions),

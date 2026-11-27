@@ -19,10 +19,11 @@ class DockerProcessorChecker:
     """
     Re-run processor.py (and augment.py) in a one-shot container, as dcat-ap-hub would.
 
-    The run's ``package/`` folder holds only the new files (record, processor.py,
-    augment.py, ade_augment/); the raw files stay where they were downloaded.
-    For the check, both are combined into one dataset folder of hard links (no
-    copy, falling back to copies across file systems), mounted read-only at
+    The package files (processor.py, and with augmentation augment.py and the
+    vendored ade_augment/) sit at the run folder's top level; the raw files stay
+    where they were downloaded. For the check, exactly these are combined into
+    one dataset folder of hard links in ``<run>/.processor-check`` (no copy,
+    falling back to copies across file systems), mounted read-only at
     ``/dataset``; only ``/dataset/processed`` is writable. The container has no
     network and the same Python packages as the agent sandboxes. A passing
     check means downloading the published dataset and calling
@@ -55,22 +56,28 @@ class DockerProcessorChecker:
 
     def check(
         self,
-        package_dir: Path,
+        package_files: Mapping[str, Path],
         expected: Mapping[str, Path],
         *,
         raw_dir: Path | None = None,
     ) -> ProcessorCheckResult:
-        """Re-run the dataset folder in the container and compare the expected files byte for byte."""
-        package_dir = Path(package_dir).resolve()
-        workdir = package_dir.parent / CHECK_DIR_NAME
+        """Re-run raw files + package files in the container and compare the expected files byte for byte."""
+        package_files = {name: Path(path).resolve() for name, path in package_files.items()}
+        if "processor.py" not in package_files:
+            raise ValueError("The package has no processor.py.")
+        workdir = package_files["processor.py"].parent / CHECK_DIR_NAME
         shutil.rmtree(workdir, ignore_errors=True)
         dataset = workdir / "dataset"
         processed = workdir / PROCESSED_DIR_NAME
         try:
             if raw_dir is not None:
                 _link_tree(Path(raw_dir).resolve(), dataset, skip={PROCESSED_DIR_NAME})
-            # Package files win over raw sidecars of the same name (the record).
-            _link_tree(package_dir, dataset, overwrite=True)
+            # Package files win over raw files of the same name.
+            for name, source in package_files.items():
+                if source.is_dir():
+                    _link_tree(source, dataset / name, overwrite=True)
+                else:
+                    _link_file(source, dataset / name, overwrite=True)
             (dataset / PROCESSED_DIR_NAME).mkdir(exist_ok=True)  # mount point
             processed.mkdir()
             environment = {
@@ -133,16 +140,20 @@ def _link_tree(source: Path, target: Path, *, skip=frozenset(), overwrite: bool 
         relative = path.relative_to(source)
         if relative.parts[0] in skip or path.is_dir():
             continue
-        destination = target / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if destination.exists():
-            if not overwrite:
-                raise ValueError(f"Duplicate file in dataset view: {relative}")
-            destination.unlink()
-        try:
-            os.link(path, destination)
-        except OSError:
-            shutil.copy2(path, destination)
+        _link_file(path, target / relative, overwrite=overwrite)
+
+
+def _link_file(source: Path, destination: Path, *, overwrite: bool = False) -> None:
+    """Hard-link one file into the dataset view (a copy across devices)."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        if not overwrite:
+            raise ValueError(f"Duplicate file in dataset view: {destination.name}")
+        destination.unlink()
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copy2(source, destination)
 
 
 def _names(names: list[str], limit: int = 10) -> str:
