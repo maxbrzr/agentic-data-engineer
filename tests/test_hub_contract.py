@@ -27,6 +27,7 @@ from dcat_ap_hub.processing.processor import apply_processor_logic
 
 from agentic_data_engineer.pipeline import DataEngineeringPipeline
 from agentic_data_engineer.retrieval import DcatApHubRetriever, dataset_spec_from_url
+from test_architecture import VALID_REPORT
 
 # Stands in for the agent's generated processor; follows the prompt's contract.
 PROCESSOR = '''
@@ -125,6 +126,7 @@ class HubContractTests(unittest.TestCase):
         output_dir.mkdir(parents=True)
         (output_dir / "processor.py").write_text(PROCESSOR)
         apply_processor_logic(output_dir / "processor.py", retrieved.data_dir, output_dir)
+        (output_dir / "report.md").write_text(VALID_REPORT)
         DataEngineeringPipeline._require_agent_outputs(output_dir, "fake-run")
         self.source_data = DataEngineeringPipeline.record_source_data(
             retrieved.data_dir, record_url=spec.url, workspace_root=self.root

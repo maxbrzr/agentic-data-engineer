@@ -37,10 +37,16 @@ class DockerProcessorChecker:
         timeout_seconds: float = 1800,
         command_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     ) -> None:
-        """Create the checker; ``command_runner`` replaces ``subprocess.run`` in tests."""
+        """
+        Create the checker; ``command_runner`` replaces ``subprocess.run`` in tests.
+
+        One checker serves one CLI call: the first check builds the processor
+        image, later checks reuse it.
+        """
         self._project_root = Path(project_root).expanduser().resolve()
         self._timeout_seconds = timeout_seconds
         self._run = command_runner
+        self._built = False
 
     @property
     def name(self) -> str:
@@ -76,7 +82,7 @@ class DockerProcessorChecker:
             }
             command = [
                 "docker", "compose", "-f", COMPOSE_FILE,
-                "run", "--rm", "--build", "processor",
+                "run", "--rm", *([] if self._built else ["--build"]), "processor",
             ]
             completed = self._run(
                 command,
@@ -93,6 +99,8 @@ class DockerProcessorChecker:
                     "processor.py failed when re-run in isolation, as dcat-ap-hub "
                     f"would run it (exit {completed.returncode}):\n{output[-4000:]}"
                 )
+            # Only after a successful run: if the build failed, the next check retries it.
+            self._built = True
             produced = {name: processed / name for name in expected}
             missing = [name for name, path in produced.items() if not path.is_file()]
             if missing:

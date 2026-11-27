@@ -50,6 +50,15 @@ class FakeRetriever:
         )
 
 
+VALID_REPORT = "".join(
+    f"## {title}\n\n" + "Documented decision with evidence. " * 15 + "\n\n"
+    for title in (
+        "Modality and skill", "Target candidates", "Split strategy",
+        "Augmentation", "Validation results", "Limitations and assumptions",
+    )
+)
+
+
 class FakeHarness:
     def __init__(self):
         self.calls = []
@@ -69,6 +78,7 @@ class FakeHarness:
         test = request.output_dir / "test.csv"
         train.write_text("feature,target\n1,0\n", encoding="utf-8")
         test.write_text("feature,target\n2,1\n", encoding="utf-8")
+        (request.output_dir / "report.md").write_text(VALID_REPORT, encoding="utf-8")
         return AgentRunResult(
             harness=self.name,
             run_id="fake-run",

@@ -34,8 +34,8 @@ additional checks described in the skills.
 `train_augmented.<fmt>` and the `augmentation.csv` schema of `ade_augment`
 (see `docs/dcat-ap-hub-interface.md`). Only row hashes of Parquet manifests are
 not re-checked (listed under `not_checked`).
-Parser/interface and determinism checks remain in
-`agentic_data_engineer.parser_validation`, to run in the agent sandbox.
+Determinism is not a tool: after the run the host re-runs `process()` (and
+`augment()`) in an isolated container and compares every export byte for byte.
 Croissant validation remains host-side in `agentic_data_engineer.metadata.validation`.
 
 Every tool path is resolved and must lie below `MCP_OUTPUT_ROOT`; other paths are
@@ -97,7 +97,6 @@ Run the unit tests from the repository root (no server or Docker needed):
 uv run --project mcp_server python -m unittest discover -s mcp_server/tests
 ```
 
-Parser tests remain under `tests/test_parser_validation.py` in the main project.
 Optional manual server diagnostics:
 
 ```bash

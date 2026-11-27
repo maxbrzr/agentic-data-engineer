@@ -10,7 +10,7 @@ is where we fix what does not fit yet before merging into `main`.
 | --- | --- | --- |
 | Agent artifact | `processor.py` with module-level `process(data_dir, output_dir)` (dcat-ap-hub contract) | `parser.py` with `parse()` / `split()` |
 | Prompt | `prompts/data-engineer.md` (tabular only) | `prompts/skill-based/system.md` + modality and augmentation skills |
-| Validation | `validation.py` imported by the agent in the sandbox | MCP validation server (`mcp_server/`), `metadata/validation.py`, `parser_validation.py` |
+| Validation | `validation.py` imported by the agent in the sandbox | MCP validation server (`mcp_server/`), `metadata/validation.py`, isolated processor check |
 | Output | `train.csv` / `test.csv` | CSV or Parquet manifests, copied assets in `train/` and `test/`, `report.md`, augmentation audit |
 | Examples | 13 tabular datasets from the local catalog server, `--url` | 6 image / audio / multimodal / tabular datasets with packaged DCAT-AP records |
 | Packaging | `data/` dataset folder for dcat-ap-hub, draft AI-ready record, isolated processor check, source provenance | none |
@@ -82,8 +82,9 @@ is where we fix what does not fit yet before merging into `main`.
    harnesses; `--provider opencode` defaults to `mimo-v2.6-flash-free`.
 6. ~~**Pillow pin.**~~ Pinned to `pillow==12.3.0` (needed for byte-identical
    augmented images).
-7. **Naming leftovers.** `parser_validation.py` / `test_parser_interface` still
-   say "parser" and do not check `process()`. (`image_preview.py` was removed;
+7. ~~**Naming leftovers.**~~ `parser_validation.py` was removed: nothing
+   imported it, the sandbox cannot, and the isolated processor check covers
+   determinism. (`image_preview.py` was removed too;
    `ade_augment.image.write_preview` replaces it.)
 8. ~~**Harness versions.**~~ Pi 1.6.1 (built-in MCP) and OpenCode 1.19.6;
    OpenCode 2 deferred (see [opencode-v2.md](opencode-v2.md)).

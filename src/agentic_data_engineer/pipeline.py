@@ -18,6 +18,7 @@ from uuid import uuid4
 import ade_augment
 
 from .augment_check import check_augment_script
+from .report_check import check_report
 from .augmentation_output import (
     AUGMENTATION_PREVIEW_NAME,
     augmentation_audit_error,
@@ -370,7 +371,7 @@ class DataEngineeringPipeline:
         data_augmentation: bool = False,
         required_outputs: tuple[str, ...] = (PROCESSOR_FILENAME, "train.csv", "test.csv"),
     ) -> list[str]:
-        """Problems with the agent's outputs: missing files, no ``process()``, invalid ``augment.py``."""
+        """Problems with the agent's outputs: missing files, a skeletal report, no ``process()``, invalid ``augment.py``."""
         missing = [
             name
             for name in required_outputs
@@ -378,7 +379,7 @@ class DataEngineeringPipeline:
         ]
         if missing:
             return [f"required host artifacts are missing from {output_dir}: {missing}"]
-        problems = []
+        problems = check_report(output_dir / AGENT_REPORT_NAME, augmentation=data_augmentation)
         if not DataEngineeringPipeline._defines_process(output_dir / PROCESSOR_FILENAME):
             problems.append(
                 "processor.py does not define the module-level process(data_dir, "

@@ -64,6 +64,15 @@ class DockerProcessorCheckerTests(unittest.TestCase):
         self.assertEqual(["processor.py", "raw.csv"], container.dataset_files)
         self.assertEqual(["test.csv", "train.csv"], sorted(result.sha256))
         self.assertIn("pandas==3.0.5", result.runtime)
+
+    def test_image_is_built_only_by_the_first_successful_check(self):
+        container = FakeContainer()
+        checker = DockerProcessorChecker(ROOT, command_runner=container)
+        checker.check(self.package, self.expected)
+        checker.check(self.package, self.expected)
+        first, second = (command for command, _ in container.calls)
+        self.assertIn("--build", first)
+        self.assertNotIn("--build", second)
         # The temporary dataset view is removed again.
         self.assertFalse((self.package.parent / ".processor-check").exists())
 

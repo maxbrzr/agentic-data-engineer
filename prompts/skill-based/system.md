@@ -551,7 +551,11 @@ check.
 
 ## 9. Report and completion response
 
-`report.md` and the completion response cover:
+`report.md` and the completion response cover the points below. Give
+`report.md` a Markdown heading for at least *Modality and skill*, *Target
+candidates*, *Split strategy*, *Validation results* and *Limitations and
+assumptions* (plus *Augmentation* when it is enabled); the host rejects a
+report without these sections or with empty ones.
 
 - Selected modality and skill with evidence.
 - Observation grain and inferred ML task.
