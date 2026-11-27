@@ -275,6 +275,10 @@ class DataEngineeringPipeline:
         if augmentation:
             # The audit holds the hash of every augmented asset.
             expected += [augmented_train_name(output_format), AUGMENTATION_AUDIT_NAME]
+        manifests = sorted(expected)
+        # Every exported asset too (copied files, derived series files and
+        # augmented files), so nothing below train/ or test/ escapes the check.
+        expected += _split_assets(output_dir)
         try:
             check = self.processor_checker.check(
                 output_dir / SOURCE_DATA_DIR_NAME,
@@ -286,7 +290,8 @@ class DataEngineeringPipeline:
             return [f"processor check: {exc}"], record, None
         package["processor_check"] = {
             "checker": check.checker,
-            "reproduced": sorted(check.sha256),
+            "reproduced": manifests,
+            "assets_reproduced": len(check.sha256) - len(manifests),
             "runtime": check.runtime,
         }
         record["processor_check"] = {"ok": True}
@@ -736,3 +741,14 @@ class DataEngineeringPipeline:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
         return digest.hexdigest()
+
+
+def _split_assets(output_dir: Path) -> list[str]:
+    """Run-relative POSIX paths of every file below ``train/`` and ``test/``."""
+    return sorted(
+        path.relative_to(output_dir).as_posix()
+        for split in ("train", "test")
+        if (output_dir / split).is_dir()
+        for path in (output_dir / split).rglob("*")
+        if path.is_file()
+    )

@@ -97,7 +97,7 @@ class DockerProcessorChecker:
             missing = [name for name, path in produced.items() if not path.is_file()]
             if missing:
                 raise ValueError(
-                    f"processor.py did not write {', '.join(missing)} when re-run in isolation."
+                    f"processor.py did not write {_names(missing)} when re-run in isolation."
                 )
             digests = {name: _sha256(path) for name, path in produced.items()}
             differing = [
@@ -106,7 +106,7 @@ class DockerProcessorChecker:
             if differing:
                 raise ValueError(
                     "processor.py does not reproduce the exported "
-                    f"{', '.join(differing)} when re-run in isolation; the published "
+                    f"{_names(differing)} when re-run in isolation; the published "
                     "dataset would not match its own split."
                 )
         finally:
@@ -135,6 +135,13 @@ def _link_tree(source: Path, target: Path, *, skip=frozenset(), overwrite: bool 
             os.link(path, destination)
         except OSError:
             shutil.copy2(path, destination)
+
+
+def _names(names: list[str], limit: int = 10) -> str:
+    """Comma-separated names, shortened to ``limit`` plus a count of the rest."""
+    shown = ", ".join(names[:limit])
+    rest = len(names) - limit
+    return f"{shown} and {rest} more" if rest > 0 else shown
 
 
 def _runtime_summary(requirements: Path) -> str:

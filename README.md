@@ -99,7 +99,8 @@ dataset → dcat-ap-hub download → metadata preflight
   2. adds `check_split_manifests`;
   3. checks `augment.py`;
   4. re-runs `process()` (and `augment()`) in a separate container with no
-     network, requiring byte-identical manifests.
+     network, requiring byte-identical manifests and files below `train/` and
+     `test/`.
 
   Failures go back to the agent. If they remain after `--feedback-rounds`, the
   run fails.

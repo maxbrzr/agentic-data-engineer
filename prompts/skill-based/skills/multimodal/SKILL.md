@@ -78,22 +78,39 @@ blank images, zero series or copies from other observations.
 
 ## Observation grain and alignment
 
-- One row per observation; all its modalities stay in that row.
+- One row per observation; all its modalities stay in that row. The
+  observation is the unit the documented task labels and predicts (an attempt,
+  a product, a visit), which is also the unit the split keeps together.
 - Several files of one modality for one observation (views, frames) stay
   together in that modality's reference column as an ordered list with a
   documented order.
-- **Sensor and other time-series data** follow the `tabular` skill's time-series
-  rules: one row per aligned time point within a recording (attempt, session,
-  run), one column per sensor channel, a timestamp column, raw measured values,
-  exact joins first and bounded nearest-time joins otherwise, no interpolation,
-  no averaging and no window statistics. Series files are read into these
-  columns, not copied.
-- **Recording-level files with time series:** a file that belongs to the whole
-  recording rather than to one time point (e.g. one image per insertion attempt)
-  is referenced in every row of that recording, so the same path repeats across
-  those rows. When a file belongs to a specific time point (e.g. a video frame
-  with a capture time), attach it only to the time point it matches under the
-  bounded nearest-time rules; rows without a matching file are incomplete.
+- **Sensor and other time-series data of an observation** go into one series
+  file per observation, referenced by `series_file_name`; the manifest keeps one
+  row per observation, never one row per time point. Inside the series file
+  follow the `tabular` skill's time-series rules: one row per aligned time point,
+  one column per sensor channel, a timestamp or integer time-index column, raw
+  measured values, exact joins first and bounded nearest-time joins otherwise,
+  no interpolation, no averaging and no window statistics.
+  - Join the streams of one observation into one series file when they align
+    exactly (same timestamps, or the same row count without timestamps).
+    Streams that cannot be aligned without interpolation (different rates or
+    clocks) get one series file each; `series_file_name` then holds an ordered
+    list with a documented order.
+  - Leave columns that leak the target out of the series file, exactly as you
+    would leave them out of a manifest.
+  - `parse()` returns the observation table with the series loaded (for example
+    as one DataFrame per observation) or as references to its source files;
+    `process()` writes each series file in the manifest's format
+    (`<split>/series/<observation_id>.<fmt>`) with a fixed column order, row
+    order and float formatting, so a rerun reproduces it byte for byte.
+  - Observation-level labels and attributes (target, slot, case) belong in the
+    manifest only, not repeated in every series row.
+- One row per time point in the manifest is right only when the documented task
+  labels or predicts individual time points (per-frame labels, forecasting the
+  next value). Then each file that belongs to a whole recording is referenced in
+  every row of that recording, and a file tied to one time point (a video frame
+  with a capture time) is attached only to the time point it matches under the
+  bounded nearest-time rules. State in `report.md` why this grain was needed.
 - Report alignment boundaries, tolerances and time offsets.
 - Tabular model-input columns follow the `tabular` skill's fixed preprocessing in
   `parse()`.
@@ -101,9 +118,11 @@ blank images, zero series or copies from other observations.
 ## File references
 
 - Every file-based modality gets exactly one reference column named
-  `<modality>_file_name`: `image_file_name`, `audio_file_name` or
-  `document_file_name`, each holding a scalar path or an ordered list.
-- Tabular and time-series model inputs are ordinary columns.
+  `<modality>_file_name`: `image_file_name`, `audio_file_name`,
+  `document_file_name` or `series_file_name`, each holding a scalar path or an
+  ordered list.
+- Tabular model inputs of the observation itself (one value per observation)
+  are ordinary manifest columns.
 - Do not add further path, basename, stem or provenance columns; document the
   mapping of every reference column in `report.md`.
 
@@ -117,19 +136,24 @@ directory of its modality inside its observation's split:
 | Images | `<split>/images/` |
 | Audio or existing Mel matrices | `<split>/audio/` or `<split>/features/` |
 | Documents | `<split>/documents/` |
+| Time series (one file per observation, written by `process()`) | `<split>/series/` |
 | Masks and other annotations | `<split>/masks/`, `<split>/annotations/` |
 
 Copy a file referenced by several rows once. Never place files of different
 modalities in the same directory. Do not resize, re-encode, resample or convert
-any model-input file.
+any model-input file. Series files are the one exception to byte-for-byte
+copies: `process()` writes them from the parsed source values, unchanged except
+for the documented join and the fixed type encoding. The host re-runs
+`process()` after your run and requires every file below `train/` and `test/`,
+series files included, to be byte-identical.
 
 ## Split specifics
 
 - Split by the entity that links the modalities (subject, machine, session, slot,
   recording, product). All modalities of one observation and all observations
   that share a source recording, a near-identical frame sequence or a group stay
-  in the same split. With time series, all time points of a recording and every
-  row that references the same file stay in the same split.
+  in the same split. With a per-time-point manifest, all time points of a
+  recording and every row that references the same file stay in the same split.
 - Check leakage across modalities: identifiers, paths, file names, timestamps or
   tabular fields that encode the target, and recording or batch effects shared by
   train and test.
@@ -147,9 +171,10 @@ multimodal observations.
 ## Validation
 
 - For scalar image references, call the MCP tool `validate_image` with
-  `run_dir=output_dir`, `file_column="image_file_name"` and
-  `allow_repeated_files=True`, so that a recording-level image may repeat across
-  the rows of its recording; all other image checks stay active.
+  `run_dir=output_dir` and `file_column="image_file_name"`. Pass
+  `allow_repeated_files=True` only for a per-time-point manifest, where a
+  recording-level image repeats across the rows of its recording; all other
+  image checks stay active.
 - For every other `<modality>_file_name` column, run that modality's validator
   with the matching `file_column` where one exists (e.g. `validate_audio`
   with `run_dir=output_dir` and `file_column="audio_file_name"`); otherwise build an in-memory file-level
@@ -159,10 +184,18 @@ multimodal observations.
   and duplicates within and across splits. Never write the flattened view.
 - Call the MCP tool `validate_tabular` on the exported manifests as described in
   the `tabular` skill; pass the `<modality>_file_name` reference columns in
-  `exclude_from_numeric` and the recording as a group column.
+  `exclude_from_numeric`, the observation ID as a key column and, when several
+  observations share a recording or group, that group as a group column.
+- For `series_file_name` there is no validator tool yet. Check in memory: one
+  readable series file per reference inside the matching `<split>/series/`
+  directory, every series file referenced, identical columns and column order
+  across all series files, a strictly increasing time column per file, no empty
+  or non-finite cells, and values equal to the source streams. Report the
+  minimum, median and maximum series length.
 - Verify that every observation has every included modality, that all
   modalities of an observation sit in the same split, and that the links between
   modalities match the source keys.
 
 In `report.md` additionally cover the modality coverage, the design comparison,
-the reference columns and their directories, and the alignment of the modalities.
+the reference columns and their directories, the series file schema (columns,
+time column, length range) and the alignment of the modalities.

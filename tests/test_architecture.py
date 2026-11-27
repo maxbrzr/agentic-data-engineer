@@ -519,6 +519,7 @@ class PipelineArchitectureTests(unittest.TestCase):
                 {
                     "checker": "fake-processor-check",
                     "reproduced": ["test.csv", "train.csv"],
+                    "assets_reproduced": 0,
                     "runtime": "fake",
                 },
                 package["processor_check"],
@@ -571,6 +572,10 @@ class PipelineArchitectureTests(unittest.TestCase):
                 (out / "augmentation.csv").write_text(
                     "row_index,technique\n1,tabular.random_oversampling\n", encoding="utf-8"
                 )
+                # Exported assets, e.g. per-observation series files.
+                for split in ("train", "test"):
+                    (out / split / "series").mkdir(parents=True)
+                    (out / split / "series" / "a.csv").write_text("t,v\n0,1\n", encoding="utf-8")
                 return result
 
         prompt = root / "agent.md"
@@ -608,9 +613,15 @@ class PipelineArchitectureTests(unittest.TestCase):
             result = pipeline.run_spec(TCM_SPEC)
 
             self.assertEqual(
-                ["train.csv", "test.csv", "train_augmented.csv", "augmentation.csv"],
+                [
+                    "train.csv", "test.csv", "train_augmented.csv", "augmentation.csv",
+                    "test/series/a.csv", "train/series/a.csv",
+                ],
                 list(checker.calls[0][1]),
             )
+            provenance_check = json.loads(result.provenance_path.read_text(encoding="utf-8"))[
+                "source_data"]["dataset_package"]["processor_check"]
+            self.assertEqual(2, provenance_check["assets_reproduced"])
             data = result.provenance_path.parent / "data"
             self.assertTrue((data / "augment.py").is_file())
             self.assertTrue((data / "ade_augment" / "__init__.py").is_file())

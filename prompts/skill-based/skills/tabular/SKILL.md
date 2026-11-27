@@ -58,7 +58,10 @@ document it.
 
 ## Time-series data
 
-For time-series data only (whether or not a time index already exists):
+For time-series data only (whether or not a time index already exists). In a
+multimodal run, the `multimodal` skill sets the manifest grain (one row per
+observation, with one series file per observation); the rules below then apply
+inside each series file.
 
 - Merge related streams from multiple devices and sensors into shared
   observations in `parse()`. One row is one aligned time point within the same
