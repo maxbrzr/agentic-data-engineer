@@ -122,7 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
     advanced.add_argument(
         "--prompt",
         type=Path,
-        help="System prompt (default: prompts/skill-based/system.md).",
+        help="System prompt (default: prompts/system.md).",
     )
     advanced.add_argument(
         "--mcp-url",
@@ -342,7 +342,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(str(exc))
 
-    prompt_path = args.prompt or workspace_root / "prompts" / "skill-based" / "system.md"
+    prompt_path = args.prompt or workspace_root / "prompts" / "system.md"
     config = PipelineConfig(
         workspace_root=workspace_root,
         prompt_path=prompt_path,

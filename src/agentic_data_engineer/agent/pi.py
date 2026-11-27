@@ -3,7 +3,7 @@
 Each turn is one ``scripts/pi run`` (``docker compose run --rm``). The session
 is stored in the run directory, so continuations and host feedback resume it
 with ``--continue``. JSON events are streamed to ``agent.log``; the final
-session is rendered to ``agent_transcript.md``.
+session is rendered to ``transcript.md``.
 """
 
 import json
@@ -157,7 +157,7 @@ class PiHarness:
 
         Every turn runs in its own ``--rm`` container, so there is no container
         to stop. ``.pi-sessions/`` is only needed to continue the session; its
-        content stays in ``agent_transcript.md`` and ``agent.log``. The
+        content stays in ``transcript.md`` and ``agent.log``. The
         transcript is written again first, so a run that failed before writing
         it does not lose the conversation.
         """
@@ -182,7 +182,7 @@ class PiHarness:
         The first turn sends ``first_prompt``; later turns send a continuation
         prompt listing what is missing. With ``resume_from`` the existing session
         is continued and the earlier log is kept. Writes ``agent.log`` and
-        ``agent_transcript.md`` and returns the run result.
+        ``transcript.md`` and returns the run result.
         """
         session_dir = request.output_dir / SESSION_DIR_NAME
         log_path = request.output_dir / AGENT_LOG_NAME
@@ -566,7 +566,7 @@ class PiHarness:
     @staticmethod
     def _retained_log_line(stream_name: str, line: str) -> str | None:
         """
-        Keep a compact JSON event log; the full session is in ``agent_transcript.md``.
+        Keep a compact JSON event log; the full session is in ``transcript.md``.
 
         Pi repeats every message and tool result in several events
         (``message_start``, ``message_end``, ``turn_end``, ``agent_end``).

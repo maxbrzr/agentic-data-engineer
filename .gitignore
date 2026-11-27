@@ -7,7 +7,6 @@ output/
 .ipynb_checkpoints/
 .pytest_cache/
 
-run_comparison/
 __pycache__/
 *.py[cod]
 
@@ -16,9 +15,6 @@ __pycache__/
 .env
 .env.*
 !.env.example
-
-# Local opencode run logs/reports
-output/opencode_*
 
 API-GWDG.md
 DEMO.md

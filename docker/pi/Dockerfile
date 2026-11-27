@@ -23,7 +23,7 @@ RUN python3 -m venv /opt/agent-runtime \
 
 COPY src ./src
 COPY docker/pi/models.json /etc/pi/models.json
-COPY prompts/skill-based/skills /etc/pi/skills
+COPY prompts/skills /etc/pi/skills
 COPY docker/pi/mcp.json /etc/pi/mcp.json
 COPY docker/pi/runner.py ./pi_runner.py
 COPY docker/pi/entrypoint.sh /usr/local/bin/pi-entrypoint

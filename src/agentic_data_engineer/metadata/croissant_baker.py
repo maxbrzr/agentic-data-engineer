@@ -27,7 +27,7 @@ from ..contracts import (
     RetrievedDataset,
 )
 from ..publication import DATASET_URI, ai_ready_description, ai_ready_title, published_url
-from .validation import test_croissant_all
+from .croissant_validation import test_croissant_all
 
 BakerFactory = Callable[..., Any]
 CroissantValidator = Callable[[str | Path], None]

@@ -3,7 +3,7 @@
 The sandbox manager starts the container for the run directory; this harness
 creates a session over the OpenCode HTTP API (Python SDK), sends the task and
 continuations, retries transient provider errors, verifies the model actually
-used, and writes ``agent.log`` / ``agent_transcript.md``.
+used, and writes ``agent.log`` / ``transcript.md``.
 """
 
 from collections.abc import Callable

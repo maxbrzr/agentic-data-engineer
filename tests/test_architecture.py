@@ -1148,7 +1148,7 @@ class OpencodeAdapterTests(unittest.TestCase):
                 },
                 chat["extra_body"],
             )
-            self.assertTrue((output_dir / "agent_transcript.md").is_file())
+            self.assertTrue((output_dir / "transcript.md").is_file())
 
     def test_adapter_continues_idle_session_until_outputs_exist(self):
         created_clients = []
@@ -1270,7 +1270,7 @@ class OpencodeAdapterTests(unittest.TestCase):
 
             self.assertEqual(2, len(created_clients[0].session.chat_calls))
             self.assertTrue(
-                (output_dir / "agent_transcript.md").is_file()
+                (output_dir / "transcript.md").is_file()
             )
 
     def test_adapter_retries_no_provider_available(self):

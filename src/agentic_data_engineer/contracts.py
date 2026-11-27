@@ -11,12 +11,12 @@ from typing import Any, Protocol, runtime_checkable
 
 # Fixed names for the agent session record in every run directory.
 AGENT_LOG_NAME = "agent.log"
-AGENT_TRANSCRIPT_NAME = "agent_transcript.md"
+AGENT_TRANSCRIPT_NAME = "transcript.md"
 
 # The agent's reusable processor; dcat-ap-hub calls its module-level
 # process(data_dir, output_dir). Same name as dcat_ap_hub's PROCESSOR_FILENAME.
 PROCESSOR_FILENAME = "processor.py"
-# Written by the agent (skill-based prompt) next to the processor.
+# Written by the agent next to the processor.
 AGENT_REPORT_NAME = "report.md"
 # Only with --augment: augment(split_dir), built from ade_augment.
 AUGMENT_FILENAME = "augment.py"

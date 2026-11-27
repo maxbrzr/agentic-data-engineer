@@ -36,7 +36,7 @@ additional checks described in the skills.
 not re-checked (listed under `not_checked`).
 Determinism is not a tool: after the run the host re-runs `process()` (and
 `augment()`) in an isolated container and compares every export byte for byte.
-Croissant validation remains host-side in `agentic_data_engineer.metadata.validation`.
+Croissant validation remains host-side in `agentic_data_engineer.metadata.croissant_validation`.
 
 Every tool path is resolved and must lie below `MCP_OUTPUT_ROOT`; other paths are
 rejected.
@@ -86,7 +86,7 @@ run `start` once before agent runs, and again after changing `mcp_server/`.
   `docker/opencode/opencode.json` registers the server as `ade-tools`
   (`"type": "remote"`). Tools appear as `ade-tools_<tool>`. If the server is not
   running, OpenCode still starts and reports `ade-tools` as `failed`.
-- `prompts/skill-based/system.md` (section *Validate*) tells the agent to call
+- `prompts/system.md` (section *Validate*) tells the agent to call
   `check_split_manifests` when it is available.
 
 ## Test

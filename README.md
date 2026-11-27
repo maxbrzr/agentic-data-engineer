@@ -104,8 +104,8 @@ dataset → dcat-ap-hub download → metadata preflight
 
   Failures go back to the agent. If they remain after `--feedback-rounds`, the
   run fails.
-- **Prompts:** `prompts/skill-based/system.md` plus one modality skill the
-  agent loads itself ([prompts/skill-based/README.md](prompts/skill-based/README.md)).
+- **Prompts:** `prompts/system.md` plus one modality skill the
+  agent loads itself ([prompts/README.md](prompts/README.md)).
 
 ## Augmentation
 
@@ -147,7 +147,7 @@ output/<example>/runs/<time>__<provider>__<model>__<id>/
 ├── provenance.jsonld       # PROV-O: activity, agents, every run and raw file with its hash
 ├── ade_augment/            # vendored augmentation library, only with --augment
 ├── scratch/                # anything else the agent left behind
-└── agent.log  agent_transcript.md
+└── agent.log  transcript.md
 ```
 
 **Metadata for the catalog.** `dcat-ap-metadata.jsonld` is a DCAT-AP

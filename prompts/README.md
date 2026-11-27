@@ -1,11 +1,11 @@
-# Skill-based prompts
+# Prompts
 
 The agent gets one shared skeleton (`system.md`) and loads the matching skills
 itself: OpenCode through its native `skill` tool, Pi by `read`ing them from the
 skill list appended to its system prompt.
 
 ```text
-prompts/skill-based/
+prompts/
 |-- system.md                         # system prompt: role, workflow, targets, split, processor.py, report
 |-- augmentation.md                   # inserted at {{DATA_AUGMENTATION}} with --augment
 |-- output-format/
@@ -19,7 +19,7 @@ prompts/skill-based/
     |-- audio/SKILL.md                # waveform vs. Mel, speaker splits, validate_audio
     |-- audio-augmentation/SKILL.md
     |-- document/SKILL.md             # PDF/text, one row per document, minimal manifests (no augmentation)
-    `-- multimodal/SKILL.md           # several modalities per observation (no augmentation)
+    `-- multimodal/SKILL.md           # several modalities per observation, series files, validate_series (no augmentation)
 ```
 
 ## Flow
