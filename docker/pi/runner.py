@@ -7,7 +7,14 @@ import sys
 from pathlib import Path
 
 
+# MCP validation tools of the ade-tools server (/etc/pi/mcp.json, exposure
+# "direct"). Pi names them mcp__ade_tools__<tool>; --tools must match them,
+# otherwise MCP tools are never declared to the model.
+ADE_TOOLS = "mcp__ade_tools__*"
+
+
 def main() -> int:
+    """Read the mounted request file, run Pi once in JSON mode and return its exit code."""
     request_path = Path(os.environ["PI_REQUEST_FILE"]).resolve()
     output_root = Path(os.environ["ADE_OUTPUT_DIR"]).resolve()
     try:
@@ -16,6 +23,10 @@ def main() -> int:
         raise ValueError("PI_REQUEST_FILE must be inside ADE_OUTPUT_DIR") from exc
 
     request = json.loads(request_path.read_text(encoding="utf-8"))
+    # The request (system prompt, model) is harness input, not part of the
+    # task; remove it before Pi starts so the agent never finds it in its run
+    # folder. The host keeps its own copy until the turn ends.
+    request_path.unlink(missing_ok=True)
     session_dir = Path(request["session_dir"]).resolve()
     try:
         session_dir.relative_to(output_root)
@@ -35,12 +46,18 @@ def main() -> int:
         str(session_dir),
         "--no-context-files",
         "--no-extensions",
+        # Only the built-in MCP extension (no discovery, no codemode/tool search).
+        "-e",
+        "builtin:mcp",
         "--no-skills",
+        # Explicit skill paths still load with --no-skills (no other discovery).
+        "--skill",
+        "/etc/pi/skills",
         "--no-prompt-templates",
         "--no-themes",
         "--no-approve",
         "--tools",
-        "read,bash,edit,write,grep,find,ls",
+        "read,bash,edit,write,grep,find,ls," + ADE_TOOLS,
         "--system-prompt",
         request["system_prompt"],
     ]

@@ -4,30 +4,34 @@ services:
       context: .
       dockerfile: docker/pi/Dockerfile
       args:
-        PI_VERSION: "${PI_VERSION:-0.82.1}"
+        PI_VERSION: "${PI_VERSION:-1.6.1}"
     init: true
     user: "${ADE_UID:-1000}:${ADE_GID:-1000}"
-    working_dir: "${ADE_ROOT:?Set ADE_ROOT to the absolute repository path}"
+    working_dir: /workspace
     environment:
       HOME: /tmp/pi-home
       PI_CODING_AGENT_DIR: /tmp/pi-home/agent
       PI_OFFLINE: "1"
       PI_TELEMETRY: "0"
       ADE_EXAMPLE_KEY: "${EXAMPLE_KEY:?Set EXAMPLE_KEY}"
-      ADE_DATA_ROOT: "${ADE_ROOT}/data/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"
-      ADE_OUTPUT_DIR: "${ADE_ROOT}/output/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"
+      ADE_DATA_ROOT: "/workspace/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
+      ADE_OUTPUT_DIR: "/workspace/output/${EXAMPLE_KEY}/runs/${RUN_NAME:?Set RUN_NAME}"
       PI_REQUEST_FILE: "${PI_REQUEST_FILE:?Set PI_REQUEST_FILE}"
     env_file:
       - path: .env
         required: false
+    networks:
+      # default: provider access; ade-mcp: the MCP validation server.
+      - default
+      - ade-mcp
     volumes:
       - type: bind
-        source: "${ADE_ROOT}/data/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"
-        target: "${ADE_ROOT}/data/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"
+        source: "${ADE_ROOT:?Set ADE_ROOT}/data/${DATA_DIR_NAME:?Set DATA_DIR_NAME}"
+        target: "/workspace/data/${DATA_DIR_NAME}"
         read_only: true
       - type: bind
-        source: "${ADE_ROOT}/output/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"
-        target: "${ADE_ROOT}/output/${EXAMPLE_KEY:?Set EXAMPLE_KEY}"
+        source: "${ADE_RUN_DIR:?Set ADE_RUN_DIR to the absolute run output directory}"
+        target: "/workspace/output/${EXAMPLE_KEY}/runs/${RUN_NAME:?Set RUN_NAME}"
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=1g,mode=1777
@@ -36,3 +40,8 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
+
+networks:
+  ade-mcp:
+    external: true
+    name: ade-mcp

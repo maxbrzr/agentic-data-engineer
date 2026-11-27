@@ -5,6 +5,7 @@ output/
 .jupyter-config/
 .matplotlib-cache/
 .ipynb_checkpoints/
+.pytest_cache/
 
 __pycache__/
 *.py[cod]
@@ -15,7 +16,6 @@ __pycache__/
 .env.*
 !.env.example
 
-# Local opencode run logs/reports
-output/opencode_*
-
 API-GWDG.md
+DEMO.md
+upload-sheets

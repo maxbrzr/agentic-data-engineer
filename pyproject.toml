@@ -1,7 +1,7 @@
 [project]
 name = "agentic-data-engineer"
 version = "0.1.0"
-description = "Harness- and model-agnostic pipeline for making DCAT-AP tabular datasets ML-ready"
+description = "Harness- and model-agnostic pipeline for making DCAT-AP datasets ML-ready"
 readme = "README.md"
 authors = [
     { name = "maxbrzr", email = "maximilian.burzer@kit.edu" }
@@ -10,19 +10,27 @@ requires-python = ">=3.12"
 dependencies = [
     "croissant-baker>=0.3.2,<0.4.0",
     "dcat-ap-hub>=0.1.4",
+    "kagglehub>=1.0.2",
     "mlcroissant>=1.1.0,<1.2.0",
     "numpy>=2.5.0",
-    "pandas>=3.0.3",
-]
-
-[project.optional-dependencies]
-opencode = [
     "opencode-ai>=0.1.0a36",
+    "pandas>=3.0.3",
+    "pandas-stubs~=3.0.5",
+    "pillow>=11.0.0",
+    "scikit-learn>=1.6.0",
 ]
 
 [project.scripts]
+ade = "agentic_data_engineer.cli:main"
 agentic-data-engineer = "agentic_data_engineer.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentic_data_engineer", "src/ade_augment"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.uv.sources]
+# Local checkout until the processor-contract changes are released.
+dcat-ap-hub = { path = "../dcat-ap-hub", editable = true }

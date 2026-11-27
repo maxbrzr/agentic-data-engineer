@@ -1,9 +1,36 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "opencode/deepseek-v4-flash-free",
-  "small_model": "opencode/deepseek-v4-flash-free",
-  "enabled_providers": ["opencode", "gwdg"],
+  "model": "kit/kit.deepseek-v4-flash",
+  "small_model": "kit/kit.deepseek-v4-flash",
+  "enabled_providers": [
+    "blablador",
+    "gwdg",
+    "kit",
+    "opencode"
+  ],
   "provider": {
+    "blablador": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Helmholtz Blablador",
+      "options": {
+        "baseURL": "https://api.blablador.fz-juelich.de/v1",
+        "apiKey": "{env:BLABLADOR_API_KEY}"
+      },
+      "models": {
+        "alias-code": {
+          "name": "Blablador code (Qwen3.8 27B, 262k context)"
+        },
+        "alias-fast": {
+          "name": "Blablador fast (GPT-OSS 120B, 131k context)"
+        },
+        "alias-large": {
+          "name": "Blablador large (Qwen3.8 Flash Next)"
+        },
+        "alias-huge": {
+          "name": "Blablador huge (MiniMax M2.7, slow)"
+        }
+      }
+    },
     "gwdg": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "GWDG SAIA",
@@ -12,29 +39,17 @@
         "apiKey": "{env:SAIA_API_KEY}"
       },
       "models": {
-        "apertus-70b-instruct-2509": {
-          "name": "Apertus 70B Instruct 2509 (GWDG SAIA)"
-        },
-        "deepseek-v4-flash": {
-          "name": "DeepSeek V4 Flash (GWDG SAIA)"
-        },
-        "devstral-2-123b-instruct-2512": {
-          "name": "Devstral 2 123B (GWDG SAIA)"
+        "deepseek-v4-flash-0731": {
+          "name": "DeepSeek V4 Flash 0731 (GWDG SAIA)"
         },
         "gemma-4-31b-it": {
           "name": "Gemma 4 31B Instruct (GWDG SAIA)"
         },
-        "glm-4.7": {
-          "name": "GLM 4.7 (GWDG SAIA)"
+        "glm-5.3-flash": {
+          "name": "GLM 5.3 Flash (GWDG SAIA)"
         },
         "meta-llama-3.1-8b-instruct": {
           "name": "Llama 3.1 8B Instruct (GWDG SAIA)"
-        },
-        "mistral-medium-3.5-128b": {
-          "name": "Mistral Medium 3.5 128B (GWDG SAIA)"
-        },
-        "openai-gpt-oss-120b": {
-          "name": "GPT OSS 120B (GWDG SAIA)"
         },
         "qwen3-30b-a3b-instruct-2507": {
           "name": "Qwen 3 30B A3B Instruct 2507 (GWDG SAIA)"
@@ -45,22 +60,50 @@
         "qwen3-omni-30b-a3b-instruct": {
           "name": "Qwen 3 Omni 30B A3B Instruct (GWDG SAIA)"
         },
-        "qwen3.5-122b-a10b": {
-          "name": "Qwen 3.5 122B A10B (GWDG SAIA)"
-        },
         "qwen3.5-397b-a17b": {
           "name": "Qwen 3.5 397B A17B (GWDG SAIA)"
         },
-        "qwen3.6-27b": {
-          "name": "Qwen 3.6 27B (GWDG SAIA)"
-        },
         "qwen3.6-35b-a3b": {
           "name": "Qwen 3.6 35B A3B (GWDG SAIA)"
+        },
+        "qwen3.8-27b": {
+          "name": "Qwen 3.8 27B (GWDG SAIA)"
+        }
+      }
+    },
+    "kit": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "KIT KI-Toolbox",
+      "options": {
+        "baseURL": "https://ki-toolbox.scc.kit.edu/api/v1",
+        "apiKey": "{env:KIT_TOOLBOX_API_KEY}"
+      },
+      "models": {
+        "kit.mistral-small-4-119b-a8b": {
+          "name": "Mistral Small 4 119B (local KIT)"
+        },
+        "kit.deepseek-v4-flash": {
+          "name": "DeepSeek V4 Flash (local KIT)"
+        },
+        "kit.glm-5.3-flash": {
+          "name": "GLM-5.3 Flash (local KIT)"
         }
       }
     }
   },
   "share": "disabled",
+  "skills": {
+    "paths": [
+      "/etc/opencode/skills"
+    ]
+  },
+  "mcp": {
+    "ade-tools": {
+      "type": "remote",
+      "url": "http://mcp-server:8000/mcp",
+      "enabled": true
+    }
+  },
   "permission": {
     "*": "allow",
     "read": "allow",
@@ -77,6 +120,7 @@
     "websearch": "deny",
     "task": "deny",
     "question": "deny",
-    "doom_loop": "deny"
+    "doom_loop": "deny",
+    "skill": "allow"
   }
 }

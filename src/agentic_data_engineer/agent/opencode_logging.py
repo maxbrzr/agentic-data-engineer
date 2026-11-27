@@ -1,3 +1,5 @@
+"""Live event log and Markdown transcript for OpenCode sessions."""
+
 import json
 from datetime import datetime
 from pathlib import Path
@@ -5,8 +7,11 @@ from typing import Any, TextIO
 
 from opencode_ai import Opencode
 
+from ..contracts import AGENT_LOG_NAME, AGENT_TRANSCRIPT_NAME
+
 
 def _to_jsonable(value: Any) -> Any:
+    """Convert SDK objects into JSON-serializable values."""
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, dict):
@@ -23,6 +28,7 @@ def _to_jsonable(value: Any) -> Any:
 
 
 def _write_json(path: Path, value: Any) -> None:
+    """Write a value as indented JSON."""
     path.write_text(
         json.dumps(_to_jsonable(value), ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -30,6 +36,7 @@ def _write_json(path: Path, value: Any) -> None:
 
 
 def _short_path(value: Any, max_len: int = 96) -> str:
+    """Shorten a path for display (relative to the project when possible)."""
     text = str(value or "")
     marker = "/agentic-data-engineer/"
     if marker in text:
@@ -40,6 +47,7 @@ def _short_path(value: Any, max_len: int = 96) -> str:
 
 
 def _tool_label(part: Any) -> str:
+    """Human-readable label for a tool call part (title or main argument)."""
     state = part.state
     title = getattr(state, "title", None)
     if title and title != part.tool:
@@ -55,11 +63,13 @@ def _tool_label(part: Any) -> str:
 
 
 def _write_log_line(log_file: TextIO, line: str = "") -> None:
+    """Write and flush one line to the run log."""
     log_file.write(line + "\n")
     log_file.flush()
 
 
 def _print_part_text(part: Any, seen_text: dict[str, str], log_file: TextIO | None = None) -> None:
+    """Print only the new text of a streamed message part and log it."""
     old = seen_text.get(part.id, "")
     new = part.text or ""
     delta = new[len(old):] if new.startswith(old) else new
@@ -82,10 +92,12 @@ def _print_part_text(part: Any, seen_text: dict[str, str], log_file: TextIO | No
 
 
 def _part_text(part: Any) -> str:
+    """Text of a message part, stripped."""
     return str(getattr(part, "text", "") or "").strip()
 
 
 def _tool_record(part: Any) -> dict[str, Any]:
+    """Summary dict of one tool call: tool, status, input, output."""
     state = part.state
     record = {
         "tool": part.tool,
@@ -101,6 +113,7 @@ def _tool_record(part: Any) -> dict[str, Any]:
 
 
 def _append_fenced(lines: list[str], text: str, language: str = "text", max_chars: int = 4000) -> None:
+    """Append text as a fenced Markdown block, truncated to ``max_chars``."""
     if not text:
         return
     if len(text) > max_chars:
@@ -109,8 +122,9 @@ def _append_fenced(lines: list[str], text: str, language: str = "text", max_char
 
 
 def _build_session_report(messages: Any, session_id: str) -> tuple[str, list[dict[str, Any]]]:
+    """Render all session messages as Markdown; returns (report, tool records)."""
     lines = [
-        f"# Opencode Session Report",
+        "# OpenCode Session Transcript",
         "",
         f"Session: `{session_id}`",
         "",
@@ -207,7 +221,7 @@ def watch_session_events(
 ) -> None:
     """Stream opencode events, print useful progress, and persist a readable run log."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    run_log = output_dir / f"opencode_run_{session_id}.log"
+    run_log = output_dir / AGENT_LOG_NAME
     event_client = client_factory(base_url=base_url)
 
     seen_text: dict[str, str] = {}
@@ -305,15 +319,20 @@ def watch_session_events(
         )
 
 
-def save_session_messages(client: Opencode, session_id: str, output_dir: Path) -> dict[str, Path]:
-    """Persist the finished opencode session as a readable Markdown report."""
+def save_session_messages(client: Opencode, session_id: str, output_dir: Path) -> dict[str, Any]:
+    """
+    Persist the finished opencode session as a readable Markdown transcript.
+
+    Returns the ``run_log`` and ``report`` paths and the session's
+    ``tool_calls`` in order (``{"tool": ..., "arguments": {...}}``).
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     messages = client.session.messages(session_id)
 
-    report_path = output_dir / f"opencode_report_{session_id}.md"
-    run_log_path = output_dir / f"opencode_run_{session_id}.log"
+    report_path = output_dir / AGENT_TRANSCRIPT_NAME
+    run_log_path = output_dir / AGENT_LOG_NAME
 
-    report, _tools = _build_session_report(messages, session_id)
+    report, tools = _build_session_report(messages, session_id)
     report_path.write_text(report, encoding="utf-8")
     with run_log_path.open("a", encoding="utf-8") as log_file:
         _write_log_line(
@@ -321,4 +340,9 @@ def save_session_messages(client: Opencode, session_id: str, output_dir: Path) -
             f"\nFinished: {datetime.now().isoformat(timespec='seconds')}",
         )
 
-    return {"run_log": run_log_path, "report": report_path}
+    tool_calls = [
+        {"tool": record["tool"], "arguments": record.get("input") or {}}
+        for record in tools
+        if isinstance(record.get("input", {}), dict)
+    ]
+    return {"run_log": run_log_path, "report": report_path, "tool_calls": tool_calls}
